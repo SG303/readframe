@@ -1,4 +1,5 @@
 import io
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -9,7 +10,7 @@ from PIL import Image
 from app.config import Config
 from app.db import Database
 from app.frame import FrameStatus, render_4k_jpeg
-from app.gemini import GeminiClient, GeneratedImage, SceneBrief
+from app.gemini import STYLE_PRESETS, GeminiClient, GeneratedImage, SceneBrief
 from app.main import create_app
 from app.scheduler import pick_book_for_auto_generation, should_end_frame_session
 from app.service import ReadFrameService
@@ -391,6 +392,7 @@ async def test_poll_cycle_skips_when_tv_off_and_restores_on_idle(tmp_path: Path)
     svc = ReadFrameService(config=cfg, db=db, readwise=fake_rw, gemini=fake_gm, frame=fake_frame)
     await svc.sync_readwise()
     db.update_book("dune-1", enabled=True)
+    db.update_settings({"paused": False})
 
     # Art Mode is OFF (user watching TV) & no /tv browser -> poll does nothing.
     t0 = datetime(2026, 12, 25, 16, 0, tzinfo=UTC)
@@ -411,6 +413,125 @@ async def test_poll_cycle_skips_when_tv_off_and_restores_on_idle(tmp_path: Path)
         uploaded_content_ids=["MY_RF_001"],
         last_activity_at=(t0 - timedelta(minutes=30)).isoformat(),
     )
+    db.update_settings({"reading_active_at": (t0 - timedelta(minutes=30)).isoformat()})
     await svc.run_poll_cycle(now=t0)
     assert db.get_frame_session()["active"] is False
     assert fake_frame.current_content_id == "MY_F0018"
+
+
+async def test_painting_only_runs_when_started_and_stops_without_reading(tmp_path: Path):
+    cfg = _make_config(tmp_path)
+    db = Database(cfg.db_path, tz=cfg.tz)
+    doc = {"id": "dune-1", "title": "Dune", "author": "Frank Herbert", "reading_progress": 0.4}
+    gemini = FakeGemini()
+    frame = FakeFrame()
+    svc = ReadFrameService(
+        config=cfg,
+        db=db,
+        readwise=FakeReadwise(docs=[doc], html_map={"dune-1": SAMPLE_HTML}),
+        gemini=gemini,
+        frame=frame,
+    )
+    await svc.sync_readwise()
+    db.update_book("dune-1", enabled=True)
+    start = datetime.now(UTC)
+
+    def minutes(count: int) -> datetime:
+        return start + timedelta(minutes=count)
+
+    # Reading in bed with the Frame in Art Mode: nothing happens until painting is started.
+    doc["reading_progress"] = 0.5
+    assert await svc.run_poll_cycle(now=start) == "paused"
+    db.update_settings({"paused": False})
+    assert await svc.run_poll_cycle(now=start) == "generated:dune-1"
+
+    # The timeout counts from the last page turn, not from the last picture.
+    db.save_frame_session(
+        active=True,
+        previous_content_id="MY_F0018",
+        previous_category_id="",
+        uploaded_content_ids=["MY_RF_001"],
+        last_activity_at=minutes(-20).isoformat(),
+    )
+    await svc.run_poll_cycle(now=minutes(10))
+    assert db.get_settings()["paused"] is False
+    assert db.get_frame_session()["active"] is True
+
+    # No reading for 25 minutes: painting stops and the user's own art returns.
+    assert await svc.run_poll_cycle(now=minutes(26)) == "paused"
+    assert db.get_settings()["paused"] is True
+    assert frame.current_content_id == "MY_F0018"
+
+    # Later progress no longer paints anything.
+    doc["reading_progress"] = 0.7
+    assert await svc.run_poll_cycle(now=minutes(60)) == "paused"
+    assert len(gemini.image_calls) == 1
+
+
+async def test_page_turns_restart_the_idle_timeout(tmp_path: Path):
+    cfg = _make_config(tmp_path)
+    db = Database(cfg.db_path, tz=cfg.tz)
+    doc = {"id": "dune-1", "title": "Dune", "reading_progress": 0.4}
+    svc = ReadFrameService(
+        config=cfg,
+        db=db,
+        readwise=FakeReadwise(docs=[doc], html_map={}),
+        gemini=FakeGemini(),
+        frame=FakeFrame(),
+    )
+    await svc.sync_readwise()
+    db.update_book("dune-1", enabled=True)
+    db.update_settings({"paused": False, "reading_active_at": "2026-01-01T00:00:00+00:00"})
+
+    await svc.sync_readwise()
+    assert db.get_settings()["reading_active_at"] == "2026-01-01T00:00:00+00:00"
+    doc["reading_progress"] = 0.41
+    await svc.sync_readwise()
+    assert db.get_settings()["reading_active_at"] > "2026-01-01T00:00:00+00:00"
+
+
+def test_pwa_shell_is_installable_and_never_needs_the_api_token(tmp_path: Path):
+    cfg = _make_config(tmp_path, api_token="top-secret")
+    svc = ReadFrameService(
+        config=cfg,
+        db=Database(cfg.db_path, tz=cfg.tz),
+        readwise=FakeReadwise(docs=[], html_map={}),
+        gemini=FakeGemini(),
+        frame=FakeFrame(),
+    )
+    app = create_app(config=cfg, service=svc, start_poller=False)
+
+    with TestClient(app) as client:
+        page = client.get("/")
+        assert page.status_code == 200
+        assert page.headers["cache-control"] == "no-cache"
+
+        manifest = client.get("/manifest.webmanifest")
+        assert manifest.headers["content-type"].startswith("application/manifest+json")
+        data = manifest.json()
+        assert data["display"] == "standalone"
+        assert data["start_url"] == data["scope"] == "/"
+        shortcuts = data["shortcuts"]
+        assert [s["url"] for s in shortcuts] == ["/?painting=start", "/?painting=stop"]
+        for icon in data["icons"] + [s["icons"][0] for s in shortcuts]:
+            with Image.open(io.BytesIO(client.get(icon["src"]).content)) as im:
+                assert icon["sizes"] == f"{im.width}x{im.height}"
+
+        # A root-level worker controls the whole app; each file it precaches must exist,
+        # otherwise the browser rejects the installation of the worker.
+        worker = client.get("/sw.js")
+        assert worker.headers["content-type"].startswith("text/javascript")
+        shell = re.search(r"const SHELL = \[(.*?)\];", worker.text, re.S)
+        assert shell is not None
+        for path in re.findall(r'"([^"]+)"', shell.group(1)):
+            assert client.get(path).status_code == 200, path
+
+        assert client.get("/static/app.js").headers["cache-control"] == "no-cache"
+
+
+def test_every_selectable_style_has_a_preview():
+    static = Path(__file__).resolve().parent.parent / "app" / "static"
+    script = (static / "app.js").read_text(encoding="utf-8")
+    for style in STYLE_PRESETS:
+        assert f'["{style}", ' in script
+        assert style == "auto" or (static / "styles" / f"{style}.jpg").exists()

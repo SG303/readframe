@@ -10,7 +10,11 @@ from app.db import Database, utc_now_iso
 from app.frame import FrameStatus, SamsungFrameClient, ensure_derivative
 from app.gemini import GeminiClient
 from app.readwise import ReadwiseClient
-from app.scheduler import pick_book_for_auto_generation, should_end_frame_session
+from app.scheduler import (
+    pick_book_for_auto_generation,
+    should_end_frame_session,
+    should_stop_painting,
+)
 from app.text_window import extract_preceding_passage
 
 logger = logging.getLogger("readframe.service")
@@ -133,7 +137,12 @@ class ReadFrameService:
 
     async def sync_readwise(self) -> list[dict[str, Any]]:
         docs = await self.readwise.list_epubs()
+        before = {b["doc_id"]: b["reading_progress"] for b in self.db.list_books() if b["enabled"]}
         books = self.db.upsert_books_from_readwise(docs)
+        if any(
+            before.get(b["doc_id"], b["reading_progress"]) != b["reading_progress"] for b in books
+        ):
+            self.db.update_settings({"reading_active_at": utc_now_iso()})
         # Rewind safety: if a user rewound reading_progress meaningfully below last_generated_progress,
         # lower last_generated_progress to the current spot so auto-generation does not stall forever.
         for b in books:
@@ -445,12 +454,21 @@ class ReadFrameService:
         self.last_poll_at = now_dt.isoformat()
         settings = self.db.get_settings()
 
-        # Check if an active Samsung Frame reading session has gone idle and should restore.
+        # Painting is started by hand and stops by itself, so reading elsewhere later costs nothing.
         session = self.db.get_frame_session()
-        if should_end_frame_session(
-            session=session,
-            session_idle_minutes=settings["session_idle_minutes"],
-            now=now_dt,
+        stop_painting = should_stop_painting(settings=settings, session=session, now=now_dt)
+        if stop_painting:
+            settings = self.db.update_settings({"paused": True})
+            logger.info("Stopped painting after inactivity.")
+
+        # While painting is on, continued reading keeps the Frame session alive.
+        if stop_painting or (
+            settings["paused"]
+            and should_end_frame_session(
+                session=session,
+                session_idle_minutes=settings["session_idle_minutes"],
+                now=now_dt,
+            )
         ):
             try:
                 await self.end_frame_session()

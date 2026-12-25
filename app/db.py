@@ -96,7 +96,8 @@ class Database:
                 "daily_limit": "15",
                 "session_idle_minutes": "25",
                 "skip_cooldown_minutes": "10",
-                "paused": "0",
+                "paused": "1",
+                "reading_active_at": "",
                 "image_size": "2K",
                 "night_dim_enabled": "1",
                 "active_image_id": "",
@@ -118,7 +119,8 @@ class Database:
             "daily_limit": int(raw.get("daily_limit", "15")),
             "session_idle_minutes": int(raw.get("session_idle_minutes", "25")),
             "skip_cooldown_minutes": int(raw.get("skip_cooldown_minutes", "10")),
-            "paused": raw.get("paused", "0") == "1",
+            "paused": raw.get("paused", "1") == "1",
+            "reading_active_at": raw.get("reading_active_at", ""),
             "image_size": raw.get("image_size", "2K"),
             "night_dim_enabled": raw.get("night_dim_enabled", "1") == "1",
             "active_image_id": raw.get("active_image_id", "") or None,
@@ -143,6 +145,10 @@ class Database:
             )
         if "paused" in updates and updates["paused"] is not None:
             mapping["paused"] = "1" if updates["paused"] else "0"
+            if not updates["paused"]:
+                mapping["reading_active_at"] = utc_now_iso()  # The idle timeout starts now.
+        if "reading_active_at" in updates:
+            mapping["reading_active_at"] = updates["reading_active_at"]
         if "image_size" in updates and updates["image_size"] in {"1K", "2K", "4K"}:
             mapping["image_size"] = updates["image_size"]
         if "night_dim_enabled" in updates and updates["night_dim_enabled"] is not None:
