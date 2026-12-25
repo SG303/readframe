@@ -6,8 +6,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from app.config import Config, load_config
@@ -26,6 +27,15 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger("readframe")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+# Browsers must revalidate the app shell so a new release shows up on the next launch.
+REVALIDATE = {"Cache-Control": "no-cache"}
+
+
+class RevalidatedStaticFiles(StaticFiles):
+    def file_response(self, *args: Any, **kwargs: Any) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(REVALIDATE)
+        return response
 
 
 class SettingsPatch(BaseModel):
@@ -134,7 +144,24 @@ def create_app(
 
     @app.get("/", response_class=HTMLResponse)
     async def index_page() -> HTMLResponse:
-        return HTMLResponse((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+        return HTMLResponse(
+            (STATIC_DIR / "index.html").read_text(encoding="utf-8"), headers=REVALIDATE
+        )
+
+    @app.get("/manifest.webmanifest")
+    async def web_manifest() -> FileResponse:
+        return FileResponse(
+            STATIC_DIR / "manifest.webmanifest",
+            media_type="application/manifest+json",
+            headers=REVALIDATE,
+        )
+
+    # Served from the root because a service worker only controls pages below its own path.
+    @app.get("/sw.js")
+    async def service_worker() -> FileResponse:
+        return FileResponse(STATIC_DIR / "sw.js", media_type="text/javascript", headers=REVALIDATE)
+
+    app.mount("/static", RevalidatedStaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/tv", response_class=HTMLResponse)
     async def tv_page() -> HTMLResponse:

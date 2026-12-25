@@ -97,6 +97,24 @@ def pick_book_for_auto_generation(
     return candidates[0], "ready"
 
 
+def should_stop_painting(
+    *,
+    settings: dict[str, Any],
+    session: dict[str, Any],
+    now: datetime,
+) -> bool:
+    """Return True when painting is on but nothing was read or shown for the idle timeout."""
+    if settings["paused"]:
+        return False
+    seen = [parse_iso(settings["reading_active_at"])]
+    if session["active"]:
+        seen.append(parse_iso(session["last_activity_at"]))
+    last = max((ts for ts in seen if ts), default=None)
+    if last is None:
+        return True
+    return (now - last) >= timedelta(minutes=max(5, settings["session_idle_minutes"]))
+
+
 def should_end_frame_session(
     *,
     session: dict[str, Any],

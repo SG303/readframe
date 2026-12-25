@@ -8,6 +8,7 @@
 
 - [Overview](#overview)
 - [Examples](#examples)
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [Setup & Running](#setup--running)
 - [Configuration](#configuration)
@@ -38,6 +39,18 @@ book passage using a different visual style:
 | *Fahrenheit 451* — 65mm Cinema | *The Stranger* — Fine-Art B&W |
 | ![Fahrenheit 451 — 65mm Cinema](assets/examples/fahrenheit451-cinema.jpg) | ![The Stranger — Fine-Art B&W](assets/examples/stranger-bw.jpg) |
 
+## Screenshots
+
+| Now on display | Pictures | Books | New picture |
+| --- | --- | --- | --- |
+| ![Player with the current artwork, reading progress and the "Paint while I read" switch](assets/screenshots/player.jpg) | ![Edge-to-edge picture library with book filters](assets/screenshots/pictures.jpg) | ![Book list with a switch per book](assets/screenshots/books.jpg) | ![Style picker with previews and today's picture count](assets/screenshots/new-picture.jpg) |
+
+On a desktop, the player stays open next to the pages:
+
+![Desktop layout with the picture library on the left and the player on the right](assets/screenshots/desktop.jpg)
+
+*The screenshots use sample data.*
+
 ## Features
 
 - **Native Samsung The Frame Art Mode (4K):** Uploads edge-to-edge 3840x2160
@@ -47,6 +60,12 @@ book passage using a different visual style:
 - **Browser Display Fallback (`/tv`):** Borderless fullscreen display page with
   SSE live updates, 1080p resized delivery, and optional evening dimming
   (21:00–07:00).
+- **Mobile Web App (`/`):** Installable on your phone's home screen. Works like a
+  music player: see what is on display, browse a book's pictures along your
+  reading progress, show one, paint a new one, or restore your own art.
+- **Paints Only When You Say So:** Turn on **Paint while I read** when you sit
+  down at your display. It turns itself off and restores your own art after 25
+  minutes without reading progress, so reading elsewhere later costs nothing.
 - **Per-Book Opt-In & Reading Diary (`/`):** Enable tracking per book, pick a
   visual style (`Museum Oil`, `Impressionism`, `65mm Cinema`, `Fine-Art B&W`,
   `Watercolor`, `Ink Wash`, or `Auto`), star favorites, and browse your
@@ -74,14 +93,30 @@ uv sync
 uv run uvicorn app.main:app --host 0.0.0.0 --port 8765
 ```
 
-- Control UI & Reading Diary: `http://<server-ip>:8765/`
+- Web app: `http://<server-ip>:8765/`
 - Browser TV fallback: `http://<server-ip>:8765/tv`
 - On the first connection to a Samsung The Frame, approve the one-time **Allow**
   prompt on the TV screen; the pairing token is stored in `data/frame_token.txt`.
 
+### Install as an app
+
+Open the web app on your phone and choose **Add to Home Screen** (iPhone: Safari's
+share menu) or **Install app** (Android: Chrome's menu).
+
+Android installation and opening the app offline need HTTPS, for example through
+your reverse proxy or [Tailscale Serve](https://tailscale.com/kb/1312/serve)
+(`tailscale serve --bg 8765`). Over plain HTTP the app works in the browser, and on
+iPhone the home screen icon works too.
+
+On Android, long-press the app icon for **Start painting** and **Stop painting**.
+Drag either one onto the home screen to get its own icon. Opening
+`/?painting=start` or `/?painting=stop` does the same, for example from an NFC tag
+next to your couch.
+
 > [!IMPORTANT]
 > ReadFrame is designed for private LAN or Tailscale use. If you expose it
-> behind a reverse proxy, set `READFRAME_API_TOKEN` in `.env`.
+> behind a reverse proxy, set `READFRAME_API_TOKEN` in `.env`. The web app
+> asks for it once per device.
 
 ## Configuration
 

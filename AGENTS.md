@@ -24,8 +24,10 @@ personal data; English for everything in the repo; talk to me in German.
 
 - `app/` — FastAPI application (`main.py`, `service.py`, `db.py`, `readwise.py`,
   `gemini.py`, `frame.py`, `scheduler.py`, `text_window.py`, `config.py`, and
-  `static/` for `/` and `/tv`)
+  `static/` for the
+  `/` web app, its PWA files and `/tv`)
 - `assets/examples/` — resized sample artworks shown in `README.md`
+- `assets/screenshots/` — web app screenshots shown in `README.md` (sample data only)
 - `tests/` — `pytest` unit & integration test suite (`test_core.py`)
 - `Dockerfile` & `compose.yaml` — container build and local deployment
 - `.github/workflows/ci.yml` — `uv sync --locked`, `ruff check`, `ruff format --check`, `pytest`
@@ -49,6 +51,11 @@ Semantic Versioning with `vX.Y.Z` tags and Keep a Changelog entries in
 - **Fallback display:** Borderless fullscreen `/tv` web route serving resized
   1080p derivatives (`/api/images/{id}/file?size=tv`), SSE live updates, and
   optional evening dimming (21:00–07:00).
+- **Web app (`/`):** Plain HTML/CSS/JS in `app/static/` without a build step.
+  "Ambilight" design: black room, white controls, the artwork is the only colour.
+  It polls `/api/state` and must never subscribe to `/api/tv/events`, because
+  every subscriber counts as a present display and enables paid generation. Add
+  new shell files to `SHELL` in `sw.js`; the worker must not cache `/api/` or `/tv`.
 - **Spoiler protection:** `app/text_window.py` maps Readwise `reading_progress`
   using cumulative character offsets with an explicit backward safety margin;
   never reads ahead at `0%` or after rewinds.
@@ -58,6 +65,10 @@ Semantic Versioning with `vX.Y.Z` tags and Keep a Changelog entries in
   (`TIMEZONE`, default `Europe/Zurich`), gate automatic generation on active
   display presence (Frame Art Mode on or `/tv` connected), and enforce
   cooldowns after curator skips and exponential backoff on failures.
+- **Painting sessions:** Automatic generation is off by default (`paused` setting)
+  and only starts by an explicit user action. `should_stop_painting` turns it off
+  again after `session_idle_minutes` without reading progress; keep that check
+  ahead of any paid call in `run_poll_cycle`.
 - **Book opt-in & style routing:** Track only explicitly enabled EPUBs. Route
   painterly styles (`museum_oil`, `impressionism`, `watercolor`, `ink_wash`) to
   `GEMINI_OIL_IMAGE_MODEL` (`gemini-3-pro-image`) and photographic styles

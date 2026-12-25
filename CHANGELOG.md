@@ -9,7 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- "Ambilight" web app: a full-screen player for the picture on display (browse a book's pictures along its reading progress, show, favorite, restore), an edge-to-edge picture library, a book list, and a style picker with previews. Installable as a PWA; the app shell opens offline when served over HTTPS.
+- "Paint while I read" switch on the app's opening screen, plus "Start painting" and "Stop painting" shortcuts on the installed Android app's icon.
 - Initial repository bootstrap on SG303 baseline v2 (`AGENTS.md`, `CLAUDE.md`, `README.md`, `LICENSE`, `.editorconfig`, `.gitignore`, and `.github/workflows/workflow-lint.yml`).
 - v1 core application (`app/`): Readwise Books EPUB sync, cumulative character-offset spoiler-free passage extraction, Gemini curator & style-routed image generation (`x-goog-api-key` header), native Samsung The Frame 4K Art Mode session push/restore/cleanup, `/tv` fullscreen browser fallback with 1080p derivatives and night dimming, mobile control & favorites gallery UI, and local-time daily generation accounting.
 - Docker (`Dockerfile`, `compose.yaml`), Python CI (`.github/workflows/ci.yml`), Dependabot (`.github/dependabot.yml`, `.github/workflows/dependabot-auto-merge.yml`), and automated `pytest` suite (`tests/test_core.py`).
+- Web app screenshots in `README.md`.
 - Four example artworks across different novels and styles (`Museum Oil`, `Impressionism`, `65mm Cinema`, `Fine-Art B&W`) in `README.md`.
+
+### Changed
+
+- Automatic painting is off until you start it, and stops by itself after the idle time without reading progress. Continued reading now keeps your Frame session alive even when no new picture is painted.
+- Settings save as soon as you change them, and deleting a picture asks for a second tap.
+
+### Fixed
+
+- The web app now works with `READFRAME_API_TOKEN` set: it asks for the token once and remembers it on the device.
+- Deleting the picture shown on The Frame in the web app replaces it there with the current picture, or restores your own art when none is left.
