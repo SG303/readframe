@@ -6,6 +6,8 @@
 </h1>
 <p align="center"><b>Ambient AI scene artwork on Samsung The Frame synced to your Readwise Books progress</b></p>
 
+<p align="center"><img src="assets/screenshots/desktop.jpg" alt="ReadFrame desktop view with the picture library and player (sample data)"></p>
+
 > [!NOTE]
 > Personal project, built with AI coding agents under my supervision. Review the code carefully before you use it.
 
@@ -49,10 +51,6 @@ book passage using a different visual style:
 | Now on display | Pictures | Books | New picture |
 | --- | --- | --- | --- |
 | ![Player with the current artwork, reading progress and the "Paint while I read" switch](assets/screenshots/player.jpg) | ![Edge-to-edge picture library with book filters](assets/screenshots/pictures.jpg) | ![Book list with a switch per book](assets/screenshots/books.jpg) | ![Style picker with previews and today's picture count](assets/screenshots/new-picture.jpg) |
-
-On a desktop, the player stays open next to the pages:
-
-![Desktop layout with the picture library on the left and the player on the right](assets/screenshots/desktop.jpg)
 
 *The screenshots use sample data.*
 
