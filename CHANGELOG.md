@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
+### Added
+
+- ReadFrame logo, a picture frame with a bookmark hanging through it, as the app icon, the browser tab icon and the `README.md` header.
+
 ## [0.1.0] - 2026-12-25
 
 ### Added
@@ -30,5 +36,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web app now works with `READFRAME_API_TOKEN` set: it asks for the token once and remembers it on the device.
 - Deleting the picture shown on The Frame in the web app replaces it there with the current picture, or restores your own art when none is left.
 
-[Unreleased]: https://github.com/SG303/readframe/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/SG303/readframe/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/SG303/readframe/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/SG303/readframe/releases/tag/v0.1.0

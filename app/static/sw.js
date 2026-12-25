@@ -9,6 +9,7 @@ const SHELL = [
   "/static/fonts/onest-latin.woff2",
   "/static/fonts/onest-latin-ext.woff2",
   "/static/icons/icon-192.png",
+  "/static/icons/favicon.svg",
 ];
 const NETWORK_TIMEOUT_MS = 3000;
 

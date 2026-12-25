@@ -29,6 +29,8 @@ personal data; English for everything in the repo; talk to me in German.
   `static/` for the
   `/` web app, its PWA files and `/tv`)
 - `assets/examples/` — resized sample artworks shown in `README.md`
+- `assets/logo-light.svg`, `assets/logo-dark.svg` — logo shown in `README.md`; the app icon
+  source is `app/static/icons/icon.svg` (the icon PNGs are rendered from it)
 - `assets/screenshots/` — web app screenshots shown in `README.md` (sample data only)
 - `scripts/` — release helper (`release.py`) and hardened container smoke test (`docker-smoke.sh`)
 - `tests/` — `pytest` unit & integration test suite (`test_core.py`, `test_release.py`)
