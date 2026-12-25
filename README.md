@@ -7,58 +7,90 @@
 ## Table of Contents
 
 - [Overview](#overview)
-- [Planned Features](#planned-features)
+- [Features](#features)
 - [Setup & Running](#setup--running)
+- [Configuration](#configuration)
 - [Workflows](#workflows)
 - [Status](#status)
 - [License](#license)
 
 ## Overview
 
-**readframe** is a lightweight, self-hosted home-server application that watches
-your reading progress in [Readwise Books](https://readwise.io/) for novels you
+**readframe** is a self-hosted home-server application that watches your live
+EPUB reading progress in [Readwise Books](https://readwise.io/) for novels you
 explicitly opt into, extracts a strictly spoiler-free window of passages you
-have already read, uses the Google Gemini API to create cohesive gallery-style
-16:9 artwork, and pushes it natively in 4K to a **Samsung The Frame** in Art
-Mode.
+have already read, uses the Google Gemini API to create gallery-grade 16:9
+artwork, and pushes it natively in 4K to a **Samsung The Frame** in Art Mode.
 
-When a reading session finishes, readframe automatically restores whatever
-artwork was previously displayed on your Frame and cleans up temporary uploads
-from the TV.
+When a reading session finishes (manually or after an inactivity timeout),
+readframe automatically restores the exact artwork that was previously active
+on your Frame and removes temporary uploads from the TV.
 
-## Planned Features
+## Features
 
-- **Native Samsung The Frame Art Mode (4K):** Pushes edge-to-edge 3840x2160
-  artwork (`matte="none"`) over the local network only while Art Mode is active,
-  then restores your previous artwork after the session.
-- **Browser Fallback (`/tv`):** Borderless fullscreen display page with live
-  updates for any TV or browser.
-- **Per-Book Opt-In & Visual Consistency:** Enable tracking only for chosen
-  EPUBs, pick a visual style per book (Museum Oil, Impressionism, 65mm Cinema,
-  Fine-Art B&W, Watercolor, Ink Wash), and build a per-book gallery with
-  favorites.
-- **Spoiler & Cost Guardrails:** Character-accurate progress mapping with a
-  backward safety margin, session/presence gating, configurable intervals,
-  skip cooldowns, and a local-time daily generation limit.
+- **Native Samsung The Frame Art Mode (4K):** Uploads edge-to-edge 3840x2160
+  JPEGs (`matte="none"`) locally over port 8002 only while Art Mode is active,
+  never interrupting TV watching, and restores your previous artwork when
+  reading stops.
+- **Browser Display Fallback (`/tv`):** Borderless fullscreen display page with
+  SSE live updates, 1080p resized delivery, and optional evening dimming
+  (21:00–07:00).
+- **Per-Book Opt-In & Reading Diary (`/`):** Enable tracking per book, pick a
+  visual style (`Museum Oil`, `Impressionism`, `65mm Cinema`, `Fine-Art B&W`,
+  `Watercolor`, `Ink Wash`, or `Auto`), star favorites, and browse your
+  per-book artwork gallery.
+- **Spoiler & Cost Guardrails:** Cumulative character-offset mapping with a
+  backward safety margin, display-presence gating, minimum progress step,
+  curator skip cooldown, failure backoff, and a local-time daily generation cap
+  that tracks actual API runs independently of deleted gallery items.
 
 ## Setup & Running
 
-This repository is freshly bootstrapped on the SG303 baseline v2. Application
-code, `pyproject.toml`, `Dockerfile`, and `compose.yaml` will be added in the
-next step.
+### With Docker Compose (recommended)
 
-Once the application code lands, local setup will use Python (`uv`) and Docker
-Compose:
+```bash
+cp .env.example .env
+# Edit .env with your READWISE_TOKEN, GEMINI_API_KEY, and SAMSUNG_FRAME_HOST
+docker compose up -d --build
+```
 
-1. Copy `.env.example` to `.env` and add your Readwise token, Gemini API key,
-   and Samsung Frame LAN IP (for example `192.0.2.50`).
-2. Start locally with `uv` or run via Docker Compose on your home server.
-3. Approve the one-time pairing prompt on your Samsung The Frame.
+### Locally with `uv`
+
+```bash
+cp .env.example .env
+uv sync
+uv run uvicorn app.main:app --host 0.0.0.0 --port 8765
+```
+
+- Control UI & Reading Diary: `http://<server-ip>:8765/`
+- Browser TV fallback: `http://<server-ip>:8765/tv`
+- On the first connection to a Samsung The Frame, approve the one-time **Allow**
+  prompt on the TV screen; the pairing token is stored in `data/frame_token.txt`.
+
+> [!IMPORTANT]
+> ReadFrame is designed for private LAN or Tailscale use. If you expose it
+> behind a reverse proxy, set `READFRAME_API_TOKEN` in `.env`.
+
+## Configuration
+
+See [`.env.example`](.env.example) for all environment variables:
+
+| Variable | Description |
+| --- | --- |
+| `READWISE_TOKEN` | Readwise access token (`readwise.io/access_token`) |
+| `GEMINI_API_KEY` | Google Gemini API key (sent via `x-goog-api-key` header) |
+| `SAMSUNG_FRAME_HOST` | Optional local IP of your Samsung The Frame (e.g. `192.0.2.50`) |
+| `GEMINI_TEXT_MODEL` | Curator model (default: `gemini-4-neon`) |
+| `GEMINI_IMAGE_MODEL` | Photographic image model (default: `gemini-nano-banana-3`) |
+| `GEMINI_OIL_IMAGE_MODEL` | Painterly image model (default: `gemini-3-pro-image`) |
+| `TIMEZONE` | Local timezone for daily quota resets (default: `Europe/Zurich`) |
+| `READFRAME_API_TOKEN` | Optional shared token for mutating/state API endpoints |
 
 ## Workflows
 
-- [`.github/workflows/workflow-lint.yml`](.github/workflows/workflow-lint.yml) —
-  lints GitHub Actions workflows with `actionlint` and `zizmor`.
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — runs `ruff` and `pytest` on every PR and push to `main`.
+- [`.github/workflows/workflow-lint.yml`](.github/workflows/workflow-lint.yml) — lints workflows with `actionlint` and `zizmor`.
+- [`.github/workflows/dependabot-auto-merge.yml`](.github/workflows/dependabot-auto-merge.yml) — auto-merges minor and patch Dependabot updates after checks pass.
 
 ## Status
 

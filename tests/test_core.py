@@ -1,0 +1,416 @@
+import io
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app.config import Config
+from app.db import Database
+from app.frame import FrameStatus, render_4k_jpeg
+from app.gemini import GeminiClient, GeneratedImage, SceneBrief
+from app.main import create_app
+from app.scheduler import pick_book_for_auto_generation, should_end_frame_session
+from app.service import ReadFrameService
+from app.text_window import extract_blocks, extract_preceding_passage
+
+SAMPLE_HTML = """
+<html>
+<head><style>body { color: black; } /* ignored */</style></head>
+<body>
+  <h1>Chapter 1</h1>
+  <div>Paragraph 1: Early morning on Caladan over the misty sea and tall granite cliffs.</div>
+  <p>Paragraph 2: Rain tapped steadily against the leaded windows of the stone hall.</p>
+  <p>Paragraph 3: Paul entered the quiet study and looked out toward the grey horizon.</p>
+  <p>Paragraph 4: Dr. Yueh stood beside the weathered oak table in dark wool robes.</p>
+  <p>Paragraph 5: He rested a small leather-bound volume beside the brass lamp.</p>
+  <p>Paragraph 6: FUTURE SPOILER - Baron Harkonnen plots later.</p>
+  <p>Paragraph 7: FUTURE SPOILER - Giant sandworm rises from the dunes.</p>
+  <p>Paragraph 8: FUTURE SPOILER - Desert battle unfolds.</p>
+  <p>Paragraph 9: FUTURE SPOILER - Epilogue.</p>
+</body>
+</html>
+"""
+
+
+def _make_sample_jpeg(width: int = 320, height: int = 180) -> bytes:
+    im = Image.new("RGB", (width, height), color=(32, 74, 92))
+    buf = io.BytesIO()
+    im.save(buf, format="JPEG", quality=85)
+    return buf.getvalue()
+
+
+SAMPLE_JPEG = _make_sample_jpeg()
+
+
+class FakeReadwise:
+    def __init__(self, docs: list[dict], html_map: dict[str, str]) -> None:
+        self.docs = docs
+        self.html_map = html_map
+        self.configured = True
+
+    async def list_epubs(self) -> list[dict]:
+        return list(self.docs)
+
+    async def get_book_html(self, doc_id: str, force_refresh: bool = False) -> str:
+        return self.html_map[doc_id]
+
+
+class FakeGemini:
+    def __init__(self, *, skip_next: bool = False) -> None:
+        self.configured = True
+        self.calls: list[dict] = []
+        self.image_calls: list[dict] = []
+        self.skip_next = skip_next
+
+    def select_image_model(self, style: str) -> str:
+        return "gemini-oil-test" if style == "museum_oil" else "gemini-photo-test"
+
+    async def build_scene_brief(
+        self,
+        *,
+        book_title: str,
+        author: str,
+        passage: str,
+        style: str,
+        continuity_note: str,
+        composition_mode: str | None = None,
+        recent_descriptions: list[str] | None = None,
+        allow_skip: bool = False,
+    ) -> SceneBrief:
+        self.calls.append(
+            {
+                "book_title": book_title,
+                "passage": passage,
+                "style": style,
+                "continuity_note": continuity_note,
+                "recent_descriptions": list(recent_descriptions or []),
+                "allow_skip": allow_skip,
+            }
+        )
+        n = len(self.calls)
+        if allow_skip and self.skip_next:
+            self.skip_next = False
+            return SceneBrief(
+                scene_title="Skipped",
+                scene_tag="",
+                image_prompt="",
+                updated_continuity_note=f"Continuity v{n}: compact world note.",
+                should_skip=True,
+                skip_reason="Quiet dialogue beat",
+            )
+        return SceneBrief(
+            scene_title=f"Scene {n}: Storm Over Caladan",
+            scene_tag=f"exterior | stormy coast #{n} | wide | petrol & ivory",
+            image_prompt=f"Expressive oil painting #{n} in style {style}",
+            updated_continuity_note=f"Continuity v{n}: damp coastal stone and petrol ocean.",
+        )
+
+    async def generate_image(
+        self,
+        *,
+        prompt: str,
+        style: str = "auto",
+        aspect_ratio: str = "16:9",
+        image_size: str = "2K",
+    ) -> GeneratedImage:
+        self.image_calls.append({"prompt": prompt, "style": style})
+        return GeneratedImage(
+            data=SAMPLE_JPEG,
+            mime_type="image/jpeg",
+            model_used=self.select_image_model(style),
+        )
+
+
+class FakeFrame:
+    def __init__(self, *, configured: bool = True, art_mode_on: bool = True) -> None:
+        self.configured = configured
+        self.art_mode_on = art_mode_on
+        self.reachable = configured
+        self.current_content_id = "MY_F0018"
+        self.current_category_id = "MY-C0002"
+        self.uploaded: list[str] = []
+        self.restored: list[tuple[str, str | None, list[str]]] = []
+
+    async def get_status(self) -> FrameStatus:
+        return FrameStatus(
+            configured=self.configured,
+            reachable=self.reachable,
+            art_mode_on=self.art_mode_on,
+            current_content_id=self.current_content_id if self.art_mode_on else None,
+            current_category_id=self.current_category_id if self.art_mode_on else None,
+        )
+
+    async def upload_and_display(self, image_path: Path) -> str:
+        # Verify the real 4K renderer succeeds on the generated file.
+        data_4k = render_4k_jpeg(image_path)
+        with Image.open(io.BytesIO(data_4k)) as im:
+            assert im.size == (3840, 2160)
+        cid = f"MY_RF_{len(self.uploaded) + 1:03d}"
+        self.uploaded.append(cid)
+        self.current_content_id = cid
+        return cid
+
+    async def restore_and_cleanup(
+        self,
+        *,
+        previous_content_id: str,
+        previous_category_id: str | None,
+        temporary_content_ids: list[str],
+    ) -> None:
+        self.restored.append(
+            (previous_content_id, previous_category_id, list(temporary_content_ids))
+        )
+        self.current_content_id = previous_content_id
+
+
+def _make_config(tmp_path: Path, *, api_token: str = "") -> Config:
+    return Config(
+        readwise_token="test-rw",
+        gemini_api_key="test-gm",
+        gemini_text_model="gemini-4-neon",
+        gemini_image_model="gemini-nano-banana-3",
+        gemini_oil_image_model="gemini-3-pro-image",
+        samsung_frame_host="192.0.2.50",
+        samsung_frame_port=8002,
+        samsung_frame_name="ReadFrame",
+        data_dir=tmp_path / "data",
+        port=8765,
+        poll_interval_seconds=60,
+        timezone_name="Europe/Zurich",
+        api_token=api_token,
+    )
+
+
+def test_text_window_char_mapping_no_spoilers_and_zero_guard():
+    blocks = extract_blocks(SAMPLE_HTML)
+    assert len(blocks) == 10
+    assert any("Paragraph 1" in b for b in blocks)
+    assert all("color: black" not in b for b in blocks)
+
+    # At 0% progress: strictly refuse to read ahead.
+    empty_passage, end_c, _ = extract_preceding_passage(SAMPLE_HTML, 0.0)
+    assert empty_passage == ""
+    assert end_c == 0
+
+    # Around 62%: includes earlier Caladan paragraphs, excludes future spoilers.
+    passage, _, total_chars = extract_preceding_passage(
+        SAMPLE_HTML, 0.62, min_safety_chars=20, safety_margin_ratio=0.02
+    )
+    assert total_chars > 0
+    assert "Paragraph 4" in passage
+    assert "FUTURE SPOILER" not in passage
+
+    # Huge single paragraph is still strictly capped at max_chars.
+    huge_html = f"<html><body><p>{'A' * 15000}</p><p>TAIL</p></body></html>"
+    capped, _, _ = extract_preceding_passage(huge_html, 0.99, max_chars=2000, min_safety_chars=0)
+    assert len(capped) <= 2000
+
+
+def test_gemini_headers_and_style_routing():
+    client = GeminiClient(
+        api_key="secret-test-key",
+        text_model="gemini-4-neon",
+        image_model="gemini-nano-banana-3",
+        oil_image_model="gemini-3-pro-image",
+    )
+    headers = client._headers()
+    assert headers["x-goog-api-key"] == "secret-test-key"
+    assert client.select_image_model("museum_oil") == "gemini-3-pro-image"
+    assert client.select_image_model("impressionism") == "gemini-3-pro-image"
+    assert client.select_image_model("watercolor") == "gemini-3-pro-image"
+    assert client.select_image_model("ink_wash") == "gemini-3-pro-image"
+    assert client.select_image_model("cinema_65mm") == "gemini-nano-banana-3"
+    assert client.select_image_model("bw_fine_art") == "gemini-nano-banana-3"
+    assert client.select_image_model("auto") == "gemini-nano-banana-3"
+
+
+def test_scheduler_presence_skip_cooldown_and_backoff():
+    now = datetime(2026, 12, 25, 16, 0, tzinfo=UTC)
+    settings = {
+        "paused": False,
+        "interval_minutes": 15,
+        "min_progress_delta": 0.0075,
+        "daily_limit": 15,
+        "skip_cooldown_minutes": 10,
+    }
+    ready_book = {
+        "doc_id": "b1",
+        "enabled": True,
+        "reading_progress": 0.25,
+        "last_generated_progress": 0.20,
+        "last_generated_at": (now - timedelta(minutes=30)).isoformat(),
+        "last_skipped_at": None,
+        "updated_at": now.isoformat(),
+        "last_opened_at": now.isoformat(),
+    }
+
+    # No display connected -> never burn API calls for an empty living room.
+    sel, reason = pick_book_for_auto_generation(
+        books=[ready_book], settings=settings, generations_today=0, display_present=False, now=now
+    )
+    assert sel is None and reason == "no_display_present"
+
+    # Skip cooldown respected.
+    skipped_recently = {**ready_book, "last_skipped_at": (now - timedelta(minutes=3)).isoformat()}
+    sel, reason = pick_book_for_auto_generation(
+        books=[skipped_recently],
+        settings=settings,
+        generations_today=0,
+        display_present=True,
+        now=now,
+    )
+    assert sel is None and reason == "skip_cooldown"
+
+    # Failure exponential backoff respected.
+    sel, reason = pick_book_for_auto_generation(
+        books=[ready_book],
+        settings=settings,
+        generations_today=0,
+        display_present=True,
+        consecutive_failures=2,
+        last_failure_at=now - timedelta(minutes=2),
+        now=now,
+    )
+    assert sel is None and reason == "failure_backoff"
+
+    # Tiny movement below min_progress_delta ignored.
+    tiny_move = {**ready_book, "reading_progress": 0.202}
+    sel, reason = pick_book_for_auto_generation(
+        books=[tiny_move], settings=settings, generations_today=0, display_present=True, now=now
+    )
+    assert sel is None and reason == "no_progress_change"
+
+    # Ready when display is present and thresholds are met.
+    sel, reason = pick_book_for_auto_generation(
+        books=[ready_book], settings=settings, generations_today=2, display_present=True, now=now
+    )
+    assert reason == "ready" and sel is not None and sel["doc_id"] == "b1"
+
+    # Session idle restore check.
+    session = {"active": True, "last_activity_at": (now - timedelta(minutes=30)).isoformat()}
+    assert should_end_frame_session(session=session, session_idle_minutes=25, now=now) is True
+    assert should_end_frame_session(session=session, session_idle_minutes=45, now=now) is False
+
+
+def test_end_to_end_frame_session_restore_quota_and_auth(tmp_path: Path):
+    cfg = _make_config(tmp_path, api_token="top-secret")
+    db = Database(cfg.db_path, tz=ZoneInfo("Europe/Zurich"))
+    fake_rw = FakeReadwise(
+        docs=[
+            {
+                "id": "dune-1",
+                "title": "Dune",
+                "author": "Frank Herbert",
+                "reading_progress": 0.62,
+                "last_opened_at": "2026-12-25T15:00:00Z",
+                "updated_at": "2026-12-25T15:05:00Z",
+                "word_count": 213000,
+            }
+        ],
+        html_map={"dune-1": SAMPLE_HTML},
+    )
+    fake_gm = FakeGemini()
+    fake_frame = FakeFrame(configured=True, art_mode_on=True)
+    svc = ReadFrameService(config=cfg, db=db, readwise=fake_rw, gemini=fake_gm, frame=fake_frame)
+    app = create_app(config=cfg, service=svc, start_poller=False)
+    auth = {"X-API-Token": "top-secret"}
+
+    with TestClient(app) as client:
+        # Optional API token enforced on /api/state, health stays open.
+        assert client.get("/api/health").status_code == 200
+        assert client.get("/api/state").status_code == 401
+        assert client.get("/api/state", headers=auth).status_code == 200
+
+        # Sync & enable book.
+        client.post("/api/sync", headers=auth)
+        client.patch(
+            "/api/books/dune-1", json={"enabled": True, "style": "museum_oil"}, headers=auth
+        )
+
+        # Generate first scene -> pushes 4K to Frame, captures previous artwork MY_F0018.
+        gen1 = client.post("/api/books/dune-1/generate", json={"sync_first": False}, headers=auth)
+        assert gen1.status_code == 200
+        img1 = gen1.json()["image"]
+        assert fake_frame.uploaded == ["MY_RF_001"]
+        session = client.get("/api/state", headers=auth).json()["frame_session"]
+        assert session["active"] is True
+        assert session["previous_content_id"] == "MY_F0018"
+
+        # Lightweight /tv and thumb derivatives work.
+        tv_file = client.get(f"/api/images/{img1['id']}/file?size=tv")
+        assert tv_file.status_code == 200
+        with Image.open(io.BytesIO(tv_file.content)) as im:
+            assert im.size == (1920, 1080)
+
+        thumb_file = client.get(f"/api/images/{img1['id']}/file?size=thumb")
+        assert thumb_file.status_code == 200
+        with Image.open(io.BytesIO(thumb_file.content)) as im:
+            assert im.size == (640, 360)
+
+        # Favorite toggle works.
+        fav = client.patch(
+            f"/api/images/{img1['id']}/favorite", json={"favorite": True}, headers=auth
+        )
+        assert fav.status_code == 200
+        assert fav.json()["images"][0]["favorite"] is True
+
+        # Deleting the image does NOT reset today's real generation quota.
+        client.delete(f"/api/images/{img1['id']}", headers=auth)
+        st = client.get("/api/state", headers=auth).json()
+        assert st["generations_today"] == 1
+
+        # Ending the Frame reading session restores MY_F0018 and deletes MY_RF_001.
+        ended = client.post("/api/frame/session/end", headers=auth)
+        assert ended.status_code == 200
+        assert ended.json()["frame_session"]["active"] is False
+        assert fake_frame.current_content_id == "MY_F0018"
+        assert fake_frame.restored == [("MY_F0018", "MY-C0002", ["MY_RF_001"])]
+
+
+async def test_poll_cycle_skips_when_tv_off_and_restores_on_idle(tmp_path: Path):
+    cfg = _make_config(tmp_path)
+    db = Database(cfg.db_path, tz=ZoneInfo("Europe/Zurich"))
+    fake_rw = FakeReadwise(
+        docs=[
+            {
+                "id": "dune-1",
+                "title": "Dune",
+                "author": "Frank Herbert",
+                "reading_progress": 0.62,
+                "last_opened_at": "2026-12-25T15:00:00Z",
+                "updated_at": "2026-12-25T15:05:00Z",
+                "word_count": 213000,
+            }
+        ],
+        html_map={"dune-1": SAMPLE_HTML},
+    )
+    fake_gm = FakeGemini(skip_next=True)
+    fake_frame = FakeFrame(configured=True, art_mode_on=False)
+    svc = ReadFrameService(config=cfg, db=db, readwise=fake_rw, gemini=fake_gm, frame=fake_frame)
+    await svc.sync_readwise()
+    db.update_book("dune-1", enabled=True)
+
+    # Art Mode is OFF (user watching TV) & no /tv browser -> poll does nothing.
+    t0 = datetime(2026, 12, 25, 16, 0, tzinfo=UTC)
+    assert await svc.run_poll_cycle(now=t0) == "no_display_present"
+    assert len(fake_gm.calls) == 0
+
+    # Turn Art Mode ON -> curator skip runs and records skip cooldown timestamp.
+    fake_frame.art_mode_on = True
+    assert await svc.run_poll_cycle(now=t0) == "skipped:dune-1"
+    assert db.get_book("dune-1")["last_skipped_at"] is not None
+    assert len(fake_gm.image_calls) == 0
+
+    # Active Frame session idle past timeout -> auto-restores pre-session artwork.
+    db.save_frame_session(
+        active=True,
+        previous_content_id="MY_F0018",
+        previous_category_id="MY-C0002",
+        uploaded_content_ids=["MY_RF_001"],
+        last_activity_at=(t0 - timedelta(minutes=30)).isoformat(),
+    )
+    await svc.run_poll_cycle(now=t0)
+    assert db.get_frame_session()["active"] is False
+    assert fake_frame.current_content_id == "MY_F0018"

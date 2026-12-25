@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>ReadFrame TV</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #000000;
+      cursor: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      background: #000000;
+      transition: filter 2s ease;
+    }
+    .stage.night-dim {
+      filter: brightness(0.68) contrast(0.96);
+    }
+    .art-layer {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
+      transition: opacity 1.6s ease-in-out;
+      will-change: opacity;
+    }
+    .art-layer.visible {
+      opacity: 1;
+    }
+    .idle {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      color: #52525b;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      transition: opacity 1s ease;
+    }
+    .idle.hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .idle-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: #a16207;
+      animation: breathe 3.2s ease-in-out infinite;
+    }
+    .idle-text {
+      font-size: 16px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      font-weight: 500;
+    }
+    @keyframes breathe {
+      0%, 100% { opacity: 0.25; transform: scale(0.92); }
+      50% { opacity: 0.85; transform: scale(1.1); }
+    }
+  </style>
+</head>
+<body>
+  <div class="stage" id="stage" title="Double-click or press Enter for fullscreen">
+    <img id="layerA" class="art-layer" alt="" />
+    <img id="layerB" class="art-layer" alt="" />
+    <div id="idle" class="idle">
+      <div class="idle-dot"></div>
+      <div class="idle-text">ReadFrame Ready</div>
+    </div>
+  </div>
+
+  <script>
+    const stageEl = document.getElementById("stage");
+    const layers = [document.getElementById("layerA"), document.getElementById("layerB")];
+    const idleEl = document.getElementById("idle");
+    let activeIdx = 0;
+    let currentImageId = null;
+    let nightDimEnabled = true;
+    let eventSource = null;
+    let reconnectTimer = null;
+
+    function updateNightDim() {
+      const hour = new Date().getHours();
+      const isNight = hour >= 21 || hour < 7;
+      stageEl.classList.toggle("night-dim", Boolean(nightDimEnabled && isNight));
+    }
+
+    function applyState(payload) {
+      if (payload && typeof payload.night_dim_enabled === "boolean") {
+        nightDimEnabled = payload.night_dim_enabled;
+        updateNightDim();
+      }
+      if (!payload || !payload.active || !payload.image_url) {
+        currentImageId = null;
+        layers[0].classList.remove("visible");
+        layers[1].classList.remove("visible");
+        idleEl.classList.remove("hidden");
+        return;
+      }
+
+      if (payload.image_id === currentImageId) {
+        return;
+      }
+
+      const nextIdx = 1 - activeIdx;
+      const nextLayer = layers[nextIdx];
+      const prevLayer = layers[activeIdx];
+      const preloader = new Image();
+
+      preloader.onload = () => {
+        nextLayer.src = payload.image_url;
+        requestAnimationFrame(() => {
+          nextLayer.classList.add("visible");
+          prevLayer.classList.remove("visible");
+          idleEl.classList.add("hidden");
+          activeIdx = nextIdx;
+          currentImageId = payload.image_id;
+        });
+      };
+      preloader.src = payload.image_url;
+    }
+
+    async function pollCurrent() {
+      try {
+        const res = await fetch("/api/tv/current", { cache: "no-store" });
+        if (res.ok) {
+          applyState(await res.json());
+        }
+      } catch (_) {}
+    }
+
+    function connectSSE() {
+      if (eventSource) {
+        try { eventSource.close(); } catch (_) {}
+      }
+      eventSource = new EventSource("/api/tv/events");
+      eventSource.onmessage = (ev) => {
+        try {
+          applyState(JSON.parse(ev.data));
+        } catch (_) {}
+      };
+      eventSource.onerror = () => {
+        try { eventSource.close(); } catch (_) {}
+        if (!reconnectTimer) {
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            connectSSE();
+          }, 4000);
+        }
+      };
+    }
+
+    async function requestWakeLock() {
+      try {
+        if ("wakeLock" in navigator) {
+          await navigator.wakeLock.request("screen");
+        }
+      } catch (_) {}
+    }
+
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    }
+
+    stageEl.addEventListener("dblclick", toggleFullscreen);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "f" || e.key === "F" || e.key === "Enter") {
+        toggleFullscreen();
+      }
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") {
+        requestWakeLock();
+        pollCurrent();
+      }
+    });
+
+    updateNightDim();
+    pollCurrent();
+    connectSSE();
+    setInterval(pollCurrent, 30000);
+    setInterval(updateNightDim, 60000);
+    requestWakeLock();
+  </script>
+</body>
+</html>
