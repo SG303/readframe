@@ -85,6 +85,11 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
+Prebuilt `linux/amd64` release images are also published to GitHub Container
+Registry as `ghcr.io/sg303/readframe:<version>` (non-root UID `1000`,
+compatible with `read_only: true` + `/tmp` tmpfs and a built-in `/api/health`
+healthcheck).
+
 ### Locally with `uv`
 
 ```bash
@@ -135,7 +140,7 @@ See [`.env.example`](.env.example) for all environment variables:
 
 ## Workflows
 
-- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — runs `ruff` and `pytest` on every PR and push to `main`.
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — runs `ruff`, `pytest`, and `./scripts/docker-smoke.sh` on every PR and push to `main`, and publishes new versions to `ghcr.io/sg303/readframe` with a GitHub release.
 - [`.github/workflows/workflow-lint.yml`](.github/workflows/workflow-lint.yml) — lints workflows with `actionlint` and `zizmor`.
 - [`.github/workflows/dependabot-auto-merge.yml`](.github/workflows/dependabot-auto-merge.yml) — auto-merges minor and patch Dependabot updates after checks pass.
 

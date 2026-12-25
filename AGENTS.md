@@ -17,6 +17,8 @@ personal data; English for everything in the repo; talk to me in German.
 - Setup: `uv sync`
 - Test: `uv run pytest`
 - Lint and format: `uv run ruff check --fix && uv run ruff format`
+- Docker smoke test: `./scripts/docker-smoke.sh`
+- Prepare a release: `uv run python scripts/release.py <major|minor|patch>` (see Release)
 - Run locally: `uv run uvicorn app.main:app --host 0.0.0.0 --port 8765`
 - Run with Docker Compose: `docker compose up -d --build`
 
@@ -28,16 +30,36 @@ personal data; English for everything in the repo; talk to me in German.
   `/` web app, its PWA files and `/tv`)
 - `assets/examples/` — resized sample artworks shown in `README.md`
 - `assets/screenshots/` — web app screenshots shown in `README.md` (sample data only)
-- `tests/` — `pytest` unit & integration test suite (`test_core.py`)
-- `Dockerfile` & `compose.yaml` — container build and local deployment
-- `.github/workflows/ci.yml` — `uv sync --locked`, `ruff check`, `ruff format --check`, `pytest`
+- `scripts/` — release helper (`release.py`) and hardened container smoke test (`docker-smoke.sh`)
+- `tests/` — `pytest` unit & integration test suite (`test_core.py`, `test_release.py`)
+- `Dockerfile` & `compose.yaml` — hardened multi-stage container build (non-root UID 1000, read-only rootfs, healthcheck) and local deployment
+- `.github/workflows/ci.yml` — `uv sync --locked`, `ruff check`, `ruff format --check`, `pytest`, Docker smoke test, and GHCR/GitHub release on `main`
 - `.github/workflows/workflow-lint.yml` — `actionlint` and `zizmor`
 - `.github/workflows/dependabot-auto-merge.yml` & `.github/dependabot.yml`
 
 ## Release
 
-Semantic Versioning with `vX.Y.Z` tags and Keep a Changelog entries in
-`CHANGELOG.md`.
+Semantic Versioning (`vX.Y.Z`) with `CHANGELOG.md` (Keep a Changelog).
+`pyproject.toml` (and `uv.lock`) holds the version. While on `0.x`, a MINOR
+bump means new features or a breaking change, and a PATCH bump means fixes only.
+
+1. Every pull request with user-visible changes (entries under `## [Unreleased]`)
+   also releases them: run `uv run python scripts/release.py <major|minor|patch>`
+   in that branch. It moves `[Unreleased]` into a dated section, updates the
+   compare links, and bumps `pyproject.toml` and `uv.lock`. Commit all three
+   files with the change.
+2. After the merge to `main`, the `release` job in `.github/workflows/ci.yml`
+   waits for `test` and `docker`, pushes `ghcr.io/sg303/readframe:<version>`
+   (plus `:<major.minor>`), creates tag `v<version>` on the merge commit, and
+   publishes the GitHub release with the changelog section as notes
+   (`uv run python scripts/release.py notes`). Verify that this job succeeded.
+3. Never create, move, or reuse tags, releases, or image versions by hand. A
+   version is released once; if the tag already exists, the job does nothing.
+   Note: new GHCR packages start private — the owner makes them public once in
+   the GitHub package settings.
+
+`tests/test_release.py` fails when `pyproject.toml`, `uv.lock`, and
+`CHANGELOG.md` disagree about the current version.
 
 ## Conventions
 
