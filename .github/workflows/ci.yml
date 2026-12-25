@@ -1,6 +1,8 @@
-# CI for Python projects with uv, ruff and pytest (baseline v2).
-# Copy to .github/workflows/ci.yml and adjust the paths if the project lives
-# in a subdirectory. Make the "test" job a required check in the ruleset.
+# CI for Python projects with uv, ruff and pytest (baseline v2), plus a Docker
+# smoke test and automated GHCR release for this app. Make the "test" job a
+# required check in the ruleset. On main, a new version in pyproject.toml
+# (see "Release" in AGENTS.md) is published to GHCR, tagged as v<version> and
+# released with its CHANGELOG.md section once all jobs pass.
 name: CI
 
 on:
@@ -13,7 +15,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel runs on main: they may release a version.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -31,3 +34,80 @@ jobs:
         run: uv run ruff format --check
       - name: Test
         run: uv run pytest
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Docker smoke test
+        run: ./scripts/docker-smoke.sh
+
+  # Publishes a new version: pushes the image to GHCR as <version> and
+  # <major.minor>, then tags the commit and creates the release with notes from
+  # CHANGELOG.md. A version is released once; an existing tag is never moved.
+  # The image is pushed before the tag, so a failed run can simply be re-run.
+  release:
+    needs: [test, docker]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the tag and the GitHub release
+      packages: write # push the image to GHCR
+    env:
+      IMAGE: ghcr.io/sg303/readframe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Check for a new version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          version="$(uv version --short)"
+          if gh api "repos/$REPO/git/ref/tags/v$version" --silent 2>/dev/null; then
+            echo "v$version is already released"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "minor=${version%.*}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.version.outputs.new == 'true'
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: steps.version.outputs.new == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push the image
+        if: steps.version.outputs.new == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+            ${{ env.IMAGE }}:${{ steps.version.outputs.minor }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Create the release
+        if: steps.version.outputs.new == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          uv run --no-project --python 3.12 python scripts/release.py notes "$VERSION" > notes.md
+          gh release create "v$VERSION" --repo "$REPO" --target "$GITHUB_SHA" \
+            --title "v$VERSION" --notes-file notes.md --latest
