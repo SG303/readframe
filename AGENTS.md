@@ -25,6 +25,7 @@ personal data; English for everything in the repo; talk to me in German.
 - `app/` — FastAPI application (`main.py`, `service.py`, `db.py`, `readwise.py`,
   `gemini.py`, `frame.py`, `scheduler.py`, `text_window.py`, `config.py`, and
   `static/` for `/` and `/tv`)
+- `assets/examples/` — resized sample artworks shown in `README.md`
 - `tests/` — `pytest` unit & integration test suite (`test_core.py`)
 - `Dockerfile` & `compose.yaml` — container build and local deployment
 - `.github/workflows/ci.yml` — `uv sync --locked`, `ruff check`, `ruff format --check`, `pytest`

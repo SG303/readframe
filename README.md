@@ -7,6 +7,7 @@
 ## Table of Contents
 
 - [Overview](#overview)
+- [Examples](#examples)
 - [Features](#features)
 - [Setup & Running](#setup--running)
 - [Configuration](#configuration)
@@ -25,6 +26,17 @@ artwork, and pushes it natively in 4K to a **Samsung The Frame** in Art Mode.
 When a reading session finishes (manually or after an inactivity timeout),
 readframe automatically restores the exact artwork that was previously active
 on your Frame and removes temporary uploads from the TV.
+
+## Examples
+
+Every artwork below was generated directly by ReadFrame's pipeline from a real
+book passage using a different visual style:
+
+| *Dune* — Museum Oil | *The Great Gatsby* — Impressionism |
+| --- | --- |
+| ![Dune — Museum Oil](assets/examples/dune-museum-oil.jpg) | ![The Great Gatsby — Impressionism](assets/examples/gatsby-impressionism.jpg) |
+| *Fahrenheit 451* — 65mm Cinema | *The Stranger* — Fine-Art B&W |
+| ![Fahrenheit 451 — 65mm Cinema](assets/examples/fahrenheit451-cinema.jpg) | ![The Stranger — Fine-Art B&W](assets/examples/stranger-bw.jpg) |
 
 ## Features
 
