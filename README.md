@@ -1,4 +1,9 @@
-<h1 align="center">readframe</h1>
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo-light.svg" alt="ReadFrame" width="400">
+  </picture>
+</h1>
 <p align="center"><b>Ambient AI scene artwork on Samsung The Frame synced to your Readwise Books progress</b></p>
 
 > [!NOTE]

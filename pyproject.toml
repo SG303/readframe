@@ -1,6 +1,6 @@
 [project]
 name = "readframe"
-version = "0.1.0"
+version = "0.2.0"
 description = "Ambient AI scene artwork on Samsung The Frame synced to Readwise Books reading progress"
 requires-python = ">=3.12"
 dependencies = [
