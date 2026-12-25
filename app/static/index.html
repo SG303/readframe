@@ -1,0 +1,832 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ReadFrame — Control</title>
+  <style>
+    :root {
+      --bg: #0c0c0e;
+      --surface: #16161a;
+      --surface-2: #1f1f25;
+      --border: #2a2a33;
+      --text: #f4f4f5;
+      --muted: #a1a1aa;
+      --accent: #d97706;
+      --accent-soft: rgba(217, 119, 6, 0.16);
+      --green: #16a34a;
+      --red: #dc2626;
+      --radius: 14px;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.45;
+      padding: 16px;
+    }
+    .wrap {
+      max-width: 980px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      padding-bottom: 48px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+    .pill {
+      font-size: 0.78rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--muted);
+    }
+    .pill.live {
+      color: #86efac;
+      border-color: rgba(22, 163, 74, 0.45);
+      background: rgba(22, 163, 74, 0.14);
+    }
+    .pill.paused {
+      color: #fcd34d;
+      border-color: rgba(217, 119, 6, 0.45);
+      background: var(--accent-soft);
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button, .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface-2);
+      color: var(--text);
+      padding: 9px 14px;
+      border-radius: 10px;
+      font-size: 0.9rem;
+      font-weight: 500;
+      cursor: pointer;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+    button:hover, .btn:hover { background: #292932; border-color: #3f3f4d; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button.primary, .btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #0c0c0e;
+      font-weight: 600;
+    }
+    button.primary:hover, .btn.primary:hover { background: #f59e0b; border-color: #f59e0b; }
+    button.danger { color: #fca5a5; border-color: rgba(220, 38, 38, 0.35); }
+    button.danger:hover { background: rgba(220, 38, 38, 0.18); }
+    button.fav-active {
+      color: #fcd34d;
+      border-color: rgba(217, 119, 6, 0.55);
+      background: var(--accent-soft);
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+    .card h2 {
+      margin: 0 0 12px 0;
+      font-size: 1rem;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .tv-preview-grid {
+      display: grid;
+      grid-template-columns: 1.5fr 1fr;
+      gap: 16px;
+      align-items: center;
+    }
+    @media (max-width: 720px) {
+      .tv-preview-grid { grid-template-columns: 1fr; }
+    }
+    .frame-box {
+      aspect-ratio: 16 / 9;
+      background: #000;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 2px solid #2e2e36;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    .frame-box img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .meta-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 0.9rem;
+    }
+    .meta-row { display: flex; justify-content: space-between; gap: 10px; }
+    .meta-label { color: var(--muted); }
+    .settings-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      align-items: end;
+    }
+    label.field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.84rem;
+      color: var(--muted);
+    }
+    input[type="number"], input[type="search"], select {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 9px 11px;
+      font-size: 0.92rem;
+      width: 100%;
+    }
+    .books-list {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      margin-top: 10px;
+    }
+    .book-row {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .book-row.enabled {
+      border-color: rgba(217, 119, 6, 0.55);
+      background: linear-gradient(180deg, rgba(217,119,6,0.08), var(--surface-2));
+    }
+    .book-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .book-title { font-weight: 600; font-size: 0.98rem; }
+    .book-sub { color: var(--muted); font-size: 0.83rem; margin-top: 2px; }
+    .book-controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .book-controls select { max-width: 260px; padding: 7px 10px; font-size: 0.86rem; }
+
+    .switch {
+      position: relative;
+      display: inline-block;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider {
+      position: absolute;
+      cursor: pointer;
+      inset: 0;
+      background-color: #32323d;
+      transition: 0.2s;
+      border-radius: 999px;
+    }
+    .slider:before {
+      position: absolute;
+      content: "";
+      height: 18px;
+      width: 18px;
+      left: 3px;
+      bottom: 3px;
+      background-color: #f4f4f5;
+      transition: 0.2s;
+      border-radius: 50%;
+    }
+    .switch input:checked + .slider { background-color: var(--accent); }
+    .switch input:checked + .slider:before { transform: translateX(20px); }
+
+    .gallery-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    .gallery-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      gap: 14px;
+    }
+    .gallery-card {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+    .gallery-card.active-on-tv {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent);
+    }
+    .gallery-card img {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: cover;
+      display: block;
+      background: #000;
+    }
+    .gallery-body {
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex: 1;
+    }
+    .gallery-title { font-weight: 600; font-size: 0.92rem; }
+    .gallery-meta { font-size: 0.78rem; color: var(--muted); }
+    .gallery-actions {
+      display: flex;
+      gap: 6px;
+      margin-top: auto;
+      padding-top: 6px;
+    }
+    .gallery-actions button {
+      padding: 6px 8px;
+      font-size: 0.8rem;
+      justify-content: center;
+    }
+    .gallery-actions button.grow { flex: 1; }
+
+    .error-banner {
+      background: rgba(220, 38, 38, 0.14);
+      border: 1px solid rgba(220, 38, 38, 0.45);
+      color: #fecaca;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 0.88rem;
+      display: none;
+    }
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #27272f;
+      border: 1px solid #3f3f4d;
+      color: var(--text);
+      padding: 10px 16px;
+      border-radius: 999px;
+      font-size: 0.88rem;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+      z-index: 50;
+    }
+    .toast.show { opacity: 1; }
+    .muted { color: var(--muted); font-size: 0.88rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>ReadFrame</h1>
+        <span id="statusPill" class="pill">Loading…</span>
+        <span id="framePill" class="pill">Frame: –</span>
+      </div>
+      <div class="actions">
+        <button id="endSessionBtn" type="button" style="display:none;">End Session &amp; Restore Frame</button>
+        <button id="pauseBtn" type="button">Pause</button>
+        <button id="syncBtn" type="button">Sync Readwise</button>
+        <a class="btn primary" href="/tv" target="_blank" rel="noopener">Open /tv</a>
+      </div>
+    </header>
+
+    <div id="errorBanner" class="error-banner"></div>
+
+    <section class="card">
+      <h2>Currently Displayed</h2>
+      <div class="tv-preview-grid">
+        <div class="frame-box" id="tvFrameBox">No artwork generated yet</div>
+        <div class="meta-list">
+          <div class="meta-row"><span class="meta-label">Book</span><strong id="tvBook">–</strong></div>
+          <div class="meta-row"><span class="meta-label">Scene</span><span id="tvScene">–</span></div>
+          <div class="meta-row"><span class="meta-label">Progress</span><span id="tvProgress">–</span></div>
+          <div class="meta-row"><span class="meta-label">Generated today</span><span id="quotaText">0 / 15</span></div>
+          <div class="meta-row"><span class="meta-label">Last Readwise sync</span><span id="lastSyncText">–</span></div>
+          <div class="meta-row"><span class="meta-label">Frame restore target</span><span id="restoreTargetText">–</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Settings</h2>
+      <div class="settings-grid">
+        <label class="field">
+          Interval (min)
+          <input id="intervalInput" type="number" min="1" max="240" value="15" />
+        </label>
+        <label class="field">
+          Min progress (%)
+          <input id="minDeltaInput" type="number" min="0.1" max="25" step="0.25" value="0.75" />
+        </label>
+        <label class="field">
+          Daily limit
+          <input id="limitInput" type="number" min="1" max="200" value="15" />
+        </label>
+        <label class="field">
+          Frame idle restore (min)
+          <input id="idleInput" type="number" min="5" max="240" value="25" />
+        </label>
+        <label class="field">
+          Resolution (16:9)
+          <select id="sizeSelect">
+            <option value="1K">1K (lowest cost)</option>
+            <option value="2K">2K (recommended)</option>
+            <option value="4K">4K (highest cost)</option>
+          </select>
+        </label>
+        <label class="field">
+          Browser night dim
+          <select id="nightDimSelect">
+            <option value="1">On (21:00–07:00)</option>
+            <option value="0">Off</option>
+          </select>
+        </label>
+        <button id="saveSettingsBtn" class="primary" type="button">Save</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>Books (opt-in per book)</span>
+        <span id="bookCount" class="muted"></span>
+      </h2>
+      <input id="bookSearch" type="search" placeholder="Search books…" />
+      <div id="booksList" class="books-list"></div>
+    </section>
+
+    <section class="card">
+      <h2>
+        <span>Reading Diary &amp; Gallery</span>
+        <div class="gallery-toolbar">
+          <button id="favFilterBtn" type="button">★ Favorites</button>
+          <select id="galleryFilter" style="width:auto;min-width:170px;padding:6px 10px;font-size:0.84rem;">
+            <option value="">All Books</option>
+          </select>
+        </div>
+      </h2>
+      <div id="galleryGrid" class="gallery-grid"></div>
+    </section>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const STYLE_OPTIONS = [
+      { value: "museum_oil", label: "Museum Oil (Turner / Friedrich)" },
+      { value: "impressionism", label: "Impressionism (Monet / Sorolla)" },
+      { value: "cinema_65mm", label: "65mm Cinema (Photorealistic)" },
+      { value: "bw_fine_art", label: "Fine-Art B&W (Ansel Adams / Fan Ho)" },
+      { value: "watercolor", label: "Watercolor (Full-Bleed)" },
+      { value: "ink_wash", label: "Ink Wash / Sumi-e" },
+      { value: "auto", label: "Auto (Oil / Impressionism / Cinema)" },
+    ];
+
+    let appState = null;
+    let toastTimer = null;
+    let settingsDirty = false;
+    let favoritesOnly = false;
+
+    const SETTINGS_INPUT_IDS = [
+      "intervalInput",
+      "minDeltaInput",
+      "limitInput",
+      "idleInput",
+      "sizeSelect",
+      "nightDimSelect",
+    ];
+    SETTINGS_INPUT_IDS.forEach(id => {
+      document.getElementById(id).addEventListener("input", () => { settingsDirty = true; });
+      document.getElementById(id).addEventListener("change", () => { settingsDirty = true; });
+    });
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2800);
+    }
+
+    function fmtPct(p) {
+      return `${(Number(p || 0) * 100).toFixed(2)}%`;
+    }
+
+    function fmtTime(iso) {
+      if (!iso) return "–";
+      try {
+        return new Date(iso).toLocaleString(undefined, {
+          day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"
+        });
+      } catch {
+        return iso;
+      }
+    }
+
+    function esc(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        headers: { "Content-Type": "application/json" },
+        ...opts,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `HTTP ${res.status}`);
+      }
+      return data;
+    }
+
+    function render() {
+      if (!appState) return;
+      const { settings, tv, frame_session, generations_today, status } = appState;
+
+      const pill = document.getElementById("statusPill");
+      if (status.generating_book_id) {
+        pill.textContent = "Generating…";
+        pill.className = "pill paused";
+      } else if (settings.paused) {
+        pill.textContent = "Paused";
+        pill.className = "pill paused";
+      } else {
+        pill.textContent = "Active";
+        pill.className = "pill live";
+      }
+
+      const framePill = document.getElementById("framePill");
+      if (!status.frame_configured) {
+        framePill.textContent = "Frame: Browser /tv only";
+        framePill.className = "pill";
+      } else if (status.frame_reachable && status.frame_art_mode_on) {
+        framePill.textContent = "Frame: Art Mode On";
+        framePill.className = "pill live";
+      } else if (status.frame_reachable) {
+        framePill.textContent = "Frame: TV Mode (idle)";
+        framePill.className = "pill";
+      } else {
+        framePill.textContent = "Frame: Offline";
+        framePill.className = "pill paused";
+      }
+
+      const endBtn = document.getElementById("endSessionBtn");
+      endBtn.style.display = frame_session?.active ? "inline-flex" : "none";
+      document.getElementById("restoreTargetText").textContent =
+        frame_session?.active && frame_session.previous_content_id
+          ? frame_session.previous_content_id
+          : "–";
+
+      document.getElementById("pauseBtn").textContent = settings.paused ? "Resume" : "Pause";
+      if (!settingsDirty) {
+        document.getElementById("intervalInput").value = settings.interval_minutes;
+        document.getElementById("minDeltaInput").value = Number((settings.min_progress_delta * 100).toFixed(2));
+        document.getElementById("limitInput").value = settings.daily_limit;
+        document.getElementById("idleInput").value = settings.session_idle_minutes;
+        document.getElementById("sizeSelect").value = settings.image_size;
+        document.getElementById("nightDimSelect").value = settings.night_dim_enabled ? "1" : "0";
+      }
+
+      document.getElementById("quotaText").textContent = `${generations_today} / ${settings.daily_limit}`;
+      document.getElementById("lastSyncText").textContent = fmtTime(status.last_sync_at);
+
+      const errEl = document.getElementById("errorBanner");
+      if (status.last_error) {
+        errEl.textContent = `Notice: ${status.last_error}`;
+        errEl.style.display = "block";
+      } else {
+        errEl.style.display = "none";
+      }
+
+      const frameBox = document.getElementById("tvFrameBox");
+      if (tv.active && tv.image_url) {
+        frameBox.innerHTML = `<img src="${esc(tv.image_url)}" alt="${esc(tv.scene_title)}" />`;
+        document.getElementById("tvBook").textContent = tv.book_title || "–";
+        document.getElementById("tvScene").textContent = tv.scene_title || "–";
+        document.getElementById("tvProgress").textContent = fmtPct(tv.progress);
+      } else {
+        frameBox.textContent = "No artwork generated yet";
+        document.getElementById("tvBook").textContent = "–";
+        document.getElementById("tvScene").textContent = "–";
+        document.getElementById("tvProgress").textContent = "–";
+      }
+
+      renderBooks();
+      renderGallery();
+    }
+
+    function renderBooks() {
+      const q = document.getElementById("bookSearch").value.trim().toLowerCase();
+      const books = (appState.books || []).filter(b =>
+        !q || b.title.toLowerCase().includes(q) || (b.author || "").toLowerCase().includes(q)
+      );
+      const enabledCount = (appState.books || []).filter(b => b.enabled).length;
+      document.getElementById("bookCount").textContent = `${enabledCount} enabled / ${(appState.books || []).length} total`;
+
+      const container = document.getElementById("booksList");
+      if (!books.length) {
+        container.innerHTML = `<div class="muted">No EPUB books synced yet. Tap "Sync Readwise" above.</div>`;
+        return;
+      }
+
+      const generatingId = appState.status.generating_book_id;
+      container.innerHTML = books.map(b => {
+        const isGen = generatingId === b.doc_id;
+        const optionsHtml = STYLE_OPTIONS.map(o =>
+          `<option value="${esc(o.value)}" ${b.style === o.value ? "selected" : ""}>${esc(o.label)}</option>`
+        ).join("");
+        return `
+          <div class="book-row ${b.enabled ? "enabled" : ""}">
+            <div class="book-top">
+              <div>
+                <div class="book-title">${esc(b.title)}</div>
+                <div class="book-sub">${esc(b.author || "Unknown")} · Progress: <strong>${fmtPct(b.reading_progress)}</strong> · Opened: ${fmtTime(b.last_opened_at)}</div>
+              </div>
+              <label class="switch" title="Enable tracking for this book">
+                <input type="checkbox" ${b.enabled ? "checked" : ""} onchange="toggleBook('${esc(b.doc_id)}', this.checked)" />
+                <span class="slider"></span>
+              </label>
+            </div>
+            <div class="book-controls">
+              <select onchange="changeStyle('${esc(b.doc_id)}', this.value)">${optionsHtml}</select>
+              <button type="button" class="${b.enabled ? "primary" : ""}" ${generatingId ? "disabled" : ""} onclick="generateNow('${esc(b.doc_id)}')">
+                ${isGen ? "Generating…" : "Generate now"}
+              </button>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    function renderGallery() {
+      const filterEl = document.getElementById("galleryFilter");
+      const selectedBook = filterEl.value;
+      const images = appState.images || [];
+      const activeId = appState.settings.active_image_id;
+
+      const seen = new Map();
+      images.forEach(im => seen.set(im.book_id, im.book_title));
+      const opts = ['<option value="">All Books</option>'];
+      for (const [id, title] of seen.entries()) {
+        opts.push(`<option value="${esc(id)}" ${selectedBook === id ? "selected" : ""}>${esc(title)}</option>`);
+      }
+      filterEl.innerHTML = opts.join("");
+
+      let filtered = selectedBook ? images.filter(im => im.book_id === selectedBook) : images;
+      if (favoritesOnly) {
+        filtered = filtered.filter(im => im.favorite);
+      }
+
+      const favBtn = document.getElementById("favFilterBtn");
+      favBtn.classList.toggle("fav-active", favoritesOnly);
+
+      const grid = document.getElementById("galleryGrid");
+      if (!filtered.length) {
+        grid.innerHTML = `<div class="muted">${favoritesOnly ? "No favorite artworks yet." : "No generated artworks yet."}</div>`;
+        return;
+      }
+
+      const busy = Boolean(appState.status.generating_book_id);
+      grid.innerHTML = filtered.map(im => {
+        const isActive = im.id === activeId;
+        return `
+          <div class="gallery-card ${isActive ? "active-on-tv" : ""}">
+            <img src="/api/images/${esc(im.id)}/file?size=thumb" alt="${esc(im.scene_title)}" loading="lazy" />
+            <div class="gallery-body">
+              <div class="gallery-title">${esc(im.scene_title)}</div>
+              <div class="gallery-meta">${esc(im.book_title)} · ${fmtPct(im.progress)} · ${fmtTime(im.created_at)}</div>
+              <div class="gallery-actions">
+                <button type="button" class="grow ${isActive ? "primary" : ""}" onclick="showOnDisplay('${esc(im.id)}')">
+                  ${isActive ? "Active" : "Show"}
+                </button>
+                <button type="button" class="${im.favorite ? "fav-active" : ""}" onclick="toggleFav('${esc(im.id)}', ${!im.favorite})" title="Favorite">★</button>
+                <button type="button" ${busy ? "disabled" : ""} onclick="generateNow('${esc(im.book_id)}')" title="Regenerate">↻</button>
+                <button type="button" class="danger" onclick="deleteImg('${esc(im.id)}')" title="Delete">✕</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function refreshState() {
+      appState = await api("/api/state");
+      render();
+    }
+
+    async function toggleBook(docId, enabled) {
+      try {
+        appState = await api(`/api/books/${encodeURIComponent(docId)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ enabled }),
+        });
+        render();
+        showToast(enabled ? "Book enabled" : "Book disabled");
+      } catch (e) {
+        showToast(`Error: ${e.message}`);
+        await refreshState();
+      }
+    }
+
+    async function changeStyle(docId, style) {
+      try {
+        appState = await api(`/api/books/${encodeURIComponent(docId)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ style }),
+        });
+        render();
+        showToast("Style saved");
+      } catch (e) {
+        showToast(`Error: ${e.message}`);
+      }
+    }
+
+    async function generateNow(docId) {
+      if (appState) {
+        appState.status.generating_book_id = docId;
+        render();
+      }
+      showToast("Generating artwork with Gemini…");
+      try {
+        const res = await api(`/api/books/${encodeURIComponent(docId)}/generate`, {
+          method: "POST",
+          body: JSON.stringify({ sync_first: true }),
+        });
+        appState = res.state;
+        render();
+        showToast(`Displayed: ${res.image.scene_title}`);
+      } catch (e) {
+        showToast(`Error: ${e.message}`);
+        await refreshState();
+      }
+    }
+
+    async function showOnDisplay(imageId) {
+      try {
+        const res = await api(`/api/images/${encodeURIComponent(imageId)}/show`, { method: "POST" });
+        appState = res.state;
+        render();
+        showToast("Sent to display");
+      } catch (e) {
+        showToast(`Error: ${e.message}`);
+      }
+    }
+
+    async function toggleFav(imageId, favorite) {
+      try {
+        appState = await api(`/api/images/${encodeURIComponent(imageId)}/favorite`, {
+          method: "PATCH",
+          body: JSON.stringify({ favorite }),
+        });
+        render();
+      } catch (e) {
+        showToast(`Error: ${e.message}`);
+      }
+    }
+
+    async function deleteImg(imageId) {
+      try {
+        appState = await api(`/api/images/${encodeURIComponent(imageId)}`, { method: "DELETE" });
+        render();
+        showToast("Artwork deleted");
+      } catch (e) {
+        showToast(`Error: ${e.message}`);
+      }
+    }
+
+    document.getElementById("pauseBtn").addEventListener("click", async () => {
+      if (!appState) return;
+      appState = await api("/api/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ paused: !appState.settings.paused }),
+      });
+      render();
+      showToast(appState.settings.paused ? "Automation paused" : "Automation resumed");
+    });
+
+    document.getElementById("endSessionBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("endSessionBtn");
+      btn.disabled = true;
+      try {
+        appState = await api("/api/frame/session/end", { method: "POST" });
+        render();
+        showToast("Session ended — previous Frame artwork restored");
+      } catch (e) {
+        showToast(`Error: ${e.message}`);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("syncBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("syncBtn");
+      btn.disabled = true;
+      try {
+        appState = await api("/api/sync", { method: "POST" });
+        render();
+        showToast("Synced with Readwise");
+      } catch (e) {
+        showToast(`Sync error: ${e.message}`);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById("saveSettingsBtn").addEventListener("click", async () => {
+      try {
+        appState = await api("/api/settings", {
+          method: "PATCH",
+          body: JSON.stringify({
+            interval_minutes: Number(document.getElementById("intervalInput").value),
+            min_progress_delta: Number(document.getElementById("minDeltaInput").value) / 100.0,
+            daily_limit: Number(document.getElementById("limitInput").value),
+            session_idle_minutes: Number(document.getElementById("idleInput").value),
+            image_size: document.getElementById("sizeSelect").value,
+            night_dim_enabled: document.getElementById("nightDimSelect").value === "1",
+          }),
+        });
+        settingsDirty = false;
+        render();
+        showToast("Settings saved");
+      } catch (e) {
+        showToast(`Error: ${e.message}`);
+      }
+    });
+
+    document.getElementById("favFilterBtn").addEventListener("click", () => {
+      favoritesOnly = !favoritesOnly;
+      renderGallery();
+    });
+
+    document.getElementById("bookSearch").addEventListener("input", renderBooks);
+    document.getElementById("galleryFilter").addEventListener("change", renderGallery);
+
+    refreshState().catch(e => showToast(`Load error: ${e.message}`));
+    // Keep polling even during active generation so the UI never stalls.
+    setInterval(() => {
+      refreshState().catch(() => {});
+    }, 10000);
+  </script>
+</body>
+</html>
