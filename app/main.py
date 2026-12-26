@@ -25,6 +25,8 @@ logging.basicConfig(
 )
 # Silence verbose third-party HTTP URL logging as defense-in-depth.
 logging.getLogger("httpx").setLevel(logging.WARNING)
+# samsungframetv logs the TV pairing token in plain text at INFO.
+logging.getLogger("samsungframetv").setLevel(logging.WARNING)
 logger = logging.getLogger("readframe")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"

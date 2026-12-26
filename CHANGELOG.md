@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-26
+
 ### Security
 
 - Unexpected errors no longer show internal details such as server paths, internal addresses or raw Gemini responses in the app or the API. The app names what failed and points to the server log. Messages such as the daily limit or a missing API key stay as they were.
+- The pairing token of the Samsung TV no longer appears in the server log. Logs written by earlier versions may still contain it.
 
 ## [0.2.0] - 2026-12-25
 
@@ -40,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web app now works with `READFRAME_API_TOKEN` set: it asks for the token once and remembers it on the device.
 - Deleting the picture shown on The Frame in the web app replaces it there with the current picture, or restores your own art when none is left.
 
-[Unreleased]: https://github.com/SG303/readframe/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/SG303/readframe/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/SG303/readframe/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/SG303/readframe/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/SG303/readframe/releases/tag/v0.1.0
