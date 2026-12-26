@@ -3,6 +3,8 @@ from typing import Any
 
 import httpx
 
+from app.errors import UserFacingError
+
 READWISE_V3_LIST_URL = "https://readwise.io/api/v3/list/"
 
 
@@ -21,7 +23,7 @@ class ReadwiseClient:
 
     async def list_epubs(self) -> list[dict[str, Any]]:
         if not self.token:
-            raise RuntimeError("READWISE_TOKEN is not configured")
+            raise UserFacingError("READWISE_TOKEN is not configured")
 
         results: list[dict[str, Any]] = []
         next_cursor: str | None = None
@@ -51,7 +53,7 @@ class ReadwiseClient:
             return path.read_text(encoding="utf-8")
 
         if not self.token:
-            raise RuntimeError("READWISE_TOKEN is not configured")
+            raise UserFacingError("READWISE_TOKEN is not configured")
 
         async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.get(
@@ -64,11 +66,11 @@ class ReadwiseClient:
 
         items = payload.get("results", [])
         if not items:
-            raise RuntimeError(f"Readwise document not found: {doc_id}")
+            raise UserFacingError(f"Readwise document not found: {doc_id}")
 
         html_content = items[0].get("html_content") or ""
         if not html_content:
-            raise RuntimeError(f"Readwise returned empty html_content for {doc_id}")
+            raise UserFacingError(f"Readwise returned empty html_content for {doc_id}")
 
         path.write_text(html_content, encoding="utf-8")
         return html_content

@@ -8,6 +8,8 @@ from typing import Any
 
 from PIL import Image, ImageOps
 
+from app.errors import UserFacingError
+
 logger = logging.getLogger("readframe.frame")
 
 
@@ -123,12 +125,12 @@ class SamsungFrameClient:
                 current_category_id=(cur or {}).get("category_id"),
             )
         except Exception as exc:
-            logger.debug("Samsung Frame status probe failed: %s", exc)
+            logger.info("Samsung Frame status probe failed: %s", exc)
             return FrameStatus(
                 configured=True,
                 reachable=False,
                 art_mode_on=False,
-                error=str(exc),
+                error="Samsung Frame is not reachable",
             )
         finally:
             try:
@@ -139,7 +141,7 @@ class SamsungFrameClient:
     async def upload_and_display(self, image_path: Path) -> str:
         """Upload a 4K JPEG (matte='none') and display it immediately in Art Mode."""
         if not self.configured:
-            raise RuntimeError("SAMSUNG_FRAME_HOST is not configured")
+            raise UserFacingError("SAMSUNG_FRAME_HOST is not configured")
 
         jpeg_bytes = render_4k_jpeg(image_path)
         tv = self._make_client()
@@ -154,7 +156,7 @@ class SamsungFrameClient:
                 timeout=max(45, self.timeout),
             )
             if not content_id:
-                raise RuntimeError("Samsung Frame upload did not return a content_id")
+                raise UserFacingError("Samsung Frame upload did not return a content_id")
             await tv.select_image(content_id, show=True)
             return str(content_id)
         finally:

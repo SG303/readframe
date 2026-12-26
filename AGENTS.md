@@ -25,7 +25,7 @@ personal data; English for everything in the repo; talk to me in German.
 ## Structure & Workflows
 
 - `app/` — FastAPI application (`main.py`, `service.py`, `db.py`, `readwise.py`,
-  `gemini.py`, `frame.py`, `scheduler.py`, `text_window.py`, `config.py`, and
+  `gemini.py`, `frame.py`, `errors.py`, `scheduler.py`, `text_window.py`, `config.py`, and
   `static/` for the
   `/` web app, its PWA files and `/tv`)
 - `assets/examples/` — resized sample artworks shown in `README.md`
@@ -97,6 +97,9 @@ bump means new features or a breaking change, and a PATCH bump means fixes only.
   painterly styles (`museum_oil`, `impressionism`, `watercolor`, `ink_wash`) to
   `GEMINI_OIL_IMAGE_MODEL` (`gemini-3-pro-image`) and photographic styles
   (`cinema_65mm`, `bw_fine_art`) to `GEMINI_IMAGE_MODEL` (`gemini-nano-banana-3`).
+- **Error messages:** Only text from `UserFacingError` (`app/errors.py`) may reach the
+  client, in responses and in the state. Everything else gets a general message from
+  `client_message`, and the details go to the server log without secrets.
 - **Privacy:** Never commit `.env`, TV tokens, cached book HTML (`data/books/`),
   SQLite databases, or generated artwork (`data/images/`). Use generic example
   IPs (`192.0.2.50`) and domains (`example.com`) in all docs and tests.
