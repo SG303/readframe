@@ -1,4 +1,5 @@
 import io
+import logging
 import os
 import re
 import subprocess
@@ -681,6 +682,48 @@ logging.getLogger("samsungframetv.connection").warning("library warning is visib
     assert "app info is visible" in output
     assert "library warning is visible" in output
     assert "dummy-pairing-token" not in output
+
+
+@pytest.mark.parametrize(
+    "host", ["192.0.2.50#TV", "tv@192.0.2.50", "/192.0.2.50", "?192.0.2.50", "192.0.2.50/ #"]
+)
+async def test_invalid_frame_host_does_not_leak_the_stored_token(tmp_path: Path, caplog, host: str):
+    # websockets puts the whole URL, including the token, into its InvalidURI message.
+    caplog.set_level("INFO")
+    token_file = tmp_path / "token.txt"
+    token_file.write_text("dummy-pairing-token")
+    image = tmp_path / "image.jpg"
+    image.write_bytes(SAMPLE_JPEG)
+    frame = SamsungFrameClient(host=host, token_file=token_file)
+
+    status = await frame.get_status()
+    assert "Samsung Frame status probe failed" in caplog.text
+    assert "dummy-pairing-token" not in caplog.text
+    assert (status.configured, status.reachable) == (True, False)
+    assert status.error == "Samsung Frame is not reachable"
+
+    for action in (
+        lambda: frame.upload_and_display(image),
+        lambda: frame.restore_and_cleanup(
+            previous_content_id="MY_F0018", previous_category_id=None, temporary_content_ids=[]
+        ),
+    ):
+        caplog.clear()
+        with pytest.raises(Exception) as excinfo:  # noqa: B017
+            await action()
+        logging.getLogger("readframe").error("Frame action failed", exc_info=excinfo.value)
+        assert "Traceback" in caplog.text
+        assert "dummy-pairing-token" not in caplog.text
+        assert isinstance(excinfo.value, UserFacingError)
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["192.0.2.50", "my_tv", "tv.example.com", "2001:db8::1", "[2001:db8::1]", "fe80::1%eth0"],
+)
+def test_valid_frame_hosts_are_accepted(tmp_path: Path, host: str):
+    frame = SamsungFrameClient(host=host, token_file=tmp_path / "token.txt")
+    assert frame._make_client().host == host
 
 
 def test_missing_image_file_does_not_expose_the_server_path(tmp_path: Path):

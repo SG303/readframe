@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Unexpected errors no longer show internal details such as server paths, internal addresses or raw Gemini responses in the app or the API. The app names what failed and points to the server log. Messages such as the daily limit or a missing API key stay as they were.
-- The pairing token of the Samsung TV no longer appears in the server log. Logs written by earlier versions may still contain it.
+- The pairing token of the Samsung TV no longer appears in the server log, also not when `SAMSUNG_FRAME_HOST` is mistyped. A value that is not a plain host name or IP address is now rejected, and the log says so. Logs written by earlier versions may still contain it.
 
 ## [0.2.0] - 2026-12-25
 
