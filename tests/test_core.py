@@ -1,5 +1,9 @@
 import io
+import logging
+import os
 import re
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -648,6 +652,78 @@ async def test_frame_probe_error_stays_in_the_server_log(tmp_path: Path, caplog)
     assert status.reachable is False
     assert status.error == "Samsung Frame is not reachable"
     assert INTERNAL_TEXT in caplog.text
+
+
+def test_frame_pairing_token_is_never_logged(tmp_path: Path):
+    # Run in a fresh process: pytest's own root handlers would turn basicConfig() into a no-op.
+    script = """
+import logging
+from pathlib import Path
+from app.frame import SamsungFrameClient
+from app.main import logger
+
+tv = SamsungFrameClient(host="192.0.2.50", token_file=Path("token.txt"))._make_client()
+tv._set_token("dummy-pairing-token")
+logger.info("app info is visible")
+logging.getLogger("samsungframetv.connection").warning("library warning is visible")
+"""
+    repo = Path(__file__).resolve().parent.parent
+    result = subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": str(repo), "DATA_DIR": str(tmp_path / "data")},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    output = result.stdout + result.stderr
+    assert result.returncode == 0, output
+    assert (tmp_path / "token.txt").read_text() == "dummy-pairing-token"
+    assert "app info is visible" in output
+    assert "library warning is visible" in output
+    assert "dummy-pairing-token" not in output
+
+
+@pytest.mark.parametrize(
+    "host", ["192.0.2.50#TV", "tv@192.0.2.50", "/192.0.2.50", "?192.0.2.50", "192.0.2.50/ #"]
+)
+async def test_invalid_frame_host_does_not_leak_the_stored_token(tmp_path: Path, caplog, host: str):
+    # websockets puts the whole URL, including the token, into its InvalidURI message.
+    caplog.set_level("INFO")
+    token_file = tmp_path / "token.txt"
+    token_file.write_text("dummy-pairing-token")
+    image = tmp_path / "image.jpg"
+    image.write_bytes(SAMPLE_JPEG)
+    frame = SamsungFrameClient(host=host, token_file=token_file)
+
+    status = await frame.get_status()
+    assert "Samsung Frame status probe failed" in caplog.text
+    assert "dummy-pairing-token" not in caplog.text
+    assert (status.configured, status.reachable) == (True, False)
+    assert status.error == "Samsung Frame is not reachable"
+
+    for action in (
+        lambda: frame.upload_and_display(image),
+        lambda: frame.restore_and_cleanup(
+            previous_content_id="MY_F0018", previous_category_id=None, temporary_content_ids=[]
+        ),
+    ):
+        caplog.clear()
+        with pytest.raises(Exception) as excinfo:  # noqa: B017
+            await action()
+        logging.getLogger("readframe").error("Frame action failed", exc_info=excinfo.value)
+        assert "Traceback" in caplog.text
+        assert "dummy-pairing-token" not in caplog.text
+        assert isinstance(excinfo.value, UserFacingError)
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["192.0.2.50", "my_tv", "tv.example.com", "2001:db8::1", "[2001:db8::1]", "fe80::1%eth0"],
+)
+def test_valid_frame_hosts_are_accepted(tmp_path: Path, host: str):
+    frame = SamsungFrameClient(host=host, token_file=tmp_path / "token.txt")
+    assert frame._make_client().host == host
 
 
 def test_missing_image_file_does_not_expose_the_server_path(tmp_path: Path):

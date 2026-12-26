@@ -1,6 +1,7 @@
 import io
 import logging
 import os
+import re
 import stat
 from dataclasses import dataclass
 from pathlib import Path
@@ -90,6 +91,9 @@ class SamsungFrameClient:
     def _make_client(self) -> Any:
         from samsungframetv.async_art import SamsungTVAsyncArt
 
+        # These characters break the WebSocket URL, and the resulting error text contains the token.
+        if re.search(r"[\s#/?@\\]", self.host):
+            raise UserFacingError("SAMSUNG_FRAME_HOST is not a valid host name or IP address")
         self.token_file.parent.mkdir(parents=True, exist_ok=True)
         return SamsungTVAsyncArt(
             host=self.host,
@@ -110,8 +114,9 @@ class SamsungFrameClient:
         if not self.configured:
             return FrameStatus(configured=False, reachable=False, art_mode_on=False)
 
-        tv = self._make_client()
+        tv = None
         try:
+            tv = self._make_client()
             await tv.start_listening()
             self._tighten_token_permissions()
             mode = await tv.get_artmode()
@@ -133,10 +138,11 @@ class SamsungFrameClient:
                 error="Samsung Frame is not reachable",
             )
         finally:
-            try:
-                await tv.close()
-            except Exception:
-                pass
+            if tv is not None:
+                try:
+                    await tv.close()
+                except Exception:
+                    pass
 
     async def upload_and_display(self, image_path: Path) -> str:
         """Upload a 4K JPEG (matte='none') and display it immediately in Art Mode."""
