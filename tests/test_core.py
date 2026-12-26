@@ -4,12 +4,15 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.config import Config
 from app.db import Database
-from app.frame import FrameStatus, render_4k_jpeg
+from app.errors import UserFacingError
+from app.frame import FrameStatus, SamsungFrameClient, render_4k_jpeg
 from app.gemini import STYLE_PRESETS, GeminiClient, GeneratedImage, SceneBrief
 from app.main import create_app
 from app.scheduler import pick_book_for_auto_generation, should_end_frame_session
@@ -535,3 +538,171 @@ def test_every_selectable_style_has_a_preview():
     for style in STYLE_PRESETS:
         assert f'["{style}", ' in script
         assert style == "auto" or (static / "styles" / f"{style}.jpg").exists()
+
+
+INTERNAL_TEXT = "/srv/internal/secret.db via http://internal.example.com:9999"
+
+
+def _make_error_client(tmp_path: Path) -> tuple[TestClient, ReadFrameService]:
+    cfg = _make_config(tmp_path)
+    doc = {"id": "dune-1", "title": "Dune", "author": "Frank Herbert", "reading_progress": 0.62}
+    svc = ReadFrameService(
+        config=cfg,
+        db=Database(cfg.db_path, tz=ZoneInfo("Europe/Zurich")),
+        readwise=FakeReadwise(docs=[doc], html_map={"dune-1": SAMPLE_HTML}),
+        gemini=FakeGemini(),
+        frame=FakeFrame(),
+    )
+    app = create_app(config=cfg, service=svc, start_poller=False)
+    client = TestClient(app, raise_server_exceptions=False)
+    assert client.post("/api/sync").status_code == 200
+    return client, svc
+
+
+def _raiser(exc: Exception):
+    async def fail(*_args, **_kwargs):
+        raise exc
+
+    return fail
+
+
+@pytest.mark.parametrize(
+    ("exc_type", "status"), [(RuntimeError, 502), (KeyError, 404), (OSError, 500)]
+)
+def test_unexpected_generate_error_stays_in_the_server_log(
+    tmp_path: Path, caplog, exc_type: type[Exception], status: int
+):
+    client, svc = _make_error_client(tmp_path)
+    svc.gemini.build_scene_brief = _raiser(exc_type(INTERNAL_TEXT))
+
+    res = client.post("/api/books/dune-1/generate", json={})
+    assert res.status_code == status
+    assert INTERNAL_TEXT not in res.text
+
+    state = client.get("/api/state")
+    assert INTERNAL_TEXT not in state.text
+    assert state.json()["status"]["last_error"] == (
+        "Painting failed. See the server log for details."
+    )
+    assert INTERNAL_TEXT in caplog.text
+
+
+def test_failed_frame_push_is_not_exposed_by_a_successful_generate(tmp_path: Path, caplog):
+    client, svc = _make_error_client(tmp_path)
+    svc.frame.upload_and_display = _raiser(OSError(INTERNAL_TEXT))
+
+    res = client.post("/api/books/dune-1/generate", json={})
+    assert res.status_code == 200
+    assert INTERNAL_TEXT not in res.text
+    assert res.json()["state"]["status"]["last_error"] == (
+        "Frame Art Mode push failed. See the server log for details."
+    )
+    assert INTERNAL_TEXT in caplog.text
+
+
+@pytest.mark.parametrize(("exc_type", "show_status"), [(OSError, 502), (KeyError, 404)])
+def test_unexpected_sync_and_frame_errors_stay_in_the_server_log(
+    tmp_path: Path, caplog, exc_type: type[Exception], show_status: int
+):
+    client, svc = _make_error_client(tmp_path)
+    image = client.post("/api/books/dune-1/generate", json={}).json()["image"]
+    svc.readwise.list_epubs = _raiser(exc_type(INTERNAL_TEXT))
+    svc.frame.upload_and_display = _raiser(exc_type(INTERNAL_TEXT))
+    svc.frame.restore_and_cleanup = _raiser(exc_type(INTERNAL_TEXT))
+
+    for path, status, action in [
+        ("/api/sync", 502, "Readwise sync"),
+        (f"/api/images/{image['id']}/show", show_status, "Showing the picture"),
+        ("/api/frame/session/end", 502, "Restoring your own art"),
+    ]:
+        caplog.clear()
+        res = client.post(path)
+        assert res.status_code == status
+        assert res.json()["detail"] == f"{action} failed. See the server log for details."
+        assert INTERNAL_TEXT in caplog.text
+
+
+async def test_background_sync_error_stays_in_the_server_log(tmp_path: Path, caplog):
+    client, svc = _make_error_client(tmp_path)
+    svc.db.update_settings({"paused": False, "reading_active_at": datetime.now(UTC).isoformat()})
+    svc.readwise.list_epubs = _raiser(OSError(INTERNAL_TEXT))
+
+    assert await svc.run_poll_cycle() == "sync_error"
+    state = client.get("/api/state")
+    assert INTERNAL_TEXT not in state.text
+    assert state.json()["status"]["last_error"] == (
+        "Readwise sync failed. See the server log for details."
+    )
+    assert INTERNAL_TEXT in caplog.text
+
+
+async def test_frame_probe_error_stays_in_the_server_log(tmp_path: Path, caplog):
+    caplog.set_level("INFO")
+    frame = SamsungFrameClient(host="192.0.2.50", token_file=tmp_path / "token")
+
+    class BrokenTv:
+        start_listening = close = staticmethod(_raiser(OSError(INTERNAL_TEXT)))
+
+    frame._make_client = BrokenTv
+    status = await frame.get_status()
+    assert status.reachable is False
+    assert status.error == "Samsung Frame is not reachable"
+    assert INTERNAL_TEXT in caplog.text
+
+
+def test_missing_image_file_does_not_expose_the_server_path(tmp_path: Path):
+    client, svc = _make_error_client(tmp_path)
+    image = client.post("/api/books/dune-1/generate", json={}).json()["image"]
+    for file in svc.config.images_dir.iterdir():
+        file.unlink()
+
+    res = client.get(f"/api/images/{image['id']}/file")
+    assert res.status_code == 404
+    assert res.json()["detail"] == "Image not found"
+
+
+def test_deliberate_error_messages_still_reach_the_user(tmp_path: Path):
+    client, svc = _make_error_client(tmp_path)
+
+    def generate(doc_id: str = "dune-1") -> tuple[int, str]:
+        res = client.post(f"/api/books/{doc_id}/generate", json={})
+        return res.status_code, res.json()["detail"]
+
+    assert generate("nope") == (404, "Book not found: nope")
+    res = client.post("/api/images/nope/show")
+    assert (res.status_code, res.json()["detail"]) == (404, "Image not found: nope")
+
+    svc.gemini = GeminiClient("", "text", "photo", "oil")
+    assert generate() == (502, "GEMINI_API_KEY is not configured")
+    assert client.get("/api/state").json()["status"]["last_error"] == (
+        "GEMINI_API_KEY is not configured"
+    )
+
+    svc.db.update_settings({"daily_limit": 1})
+    svc.gemini = FakeGemini()
+    assert client.post("/api/books/dune-1/generate", json={}).status_code == 200
+    assert generate() == (429, "Daily generation limit reached (1/1).")
+
+
+@pytest.mark.parametrize("call", ["text", "image"])
+async def test_gemini_error_body_is_logged_without_the_api_key(monkeypatch, caplog, call: str):
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, text=f"{INTERNAL_TEXT} api_key:test-key suspended")
+
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        "app.gemini.httpx.AsyncClient",
+        lambda **_kw: real_client(transport=httpx.MockTransport(respond)),
+    )
+    gemini = GeminiClient("test-key", "text", "photo", "oil")
+    with pytest.raises(UserFacingError) as caught:
+        if call == "text":
+            await gemini.build_scene_brief(
+                book_title="Dune", author="", passage="x", style="auto", continuity_note=""
+            )
+        else:
+            await gemini.generate_image(prompt="x")
+    assert caught.value.message.endswith("403")
+    assert INTERNAL_TEXT not in str(caught.value)
+    assert INTERNAL_TEXT in caplog.text
+    assert "test-key" not in caplog.text

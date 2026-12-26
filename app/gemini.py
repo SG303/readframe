@@ -5,6 +5,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from app.errors import UserFacingError
+
 logger = logging.getLogger("readframe.gemini")
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
@@ -121,6 +123,10 @@ class GeminiClient:
             return self.oil_image_model
         return self.image_model
 
+    def _loggable_body(self, resp: httpx.Response) -> str:
+        # Google may quote the API key in its error message.
+        return resp.text.replace(self.api_key, "[API key]")[:400]
+
     async def build_scene_brief(
         self,
         *,
@@ -134,7 +140,7 @@ class GeminiClient:
         allow_skip: bool = False,
     ) -> SceneBrief:
         if not self.api_key:
-            raise RuntimeError("GEMINI_API_KEY is not configured")
+            raise UserFacingError("GEMINI_API_KEY is not configured")
 
         style_instruction = STYLE_PRESETS.get(style, style)
         comp_instruction = (
@@ -243,7 +249,8 @@ class GeminiClient:
         async with httpx.AsyncClient(timeout=120.0) as client:
             resp = await client.post(url, headers=self._headers(), json=payload)
             if resp.status_code >= 400:
-                raise RuntimeError(f"Gemini text API error {resp.status_code}: {resp.text[:400]}")
+                logger.warning("Gemini text API error: %s", self._loggable_body(resp))
+                raise UserFacingError(f"Gemini text API error {resp.status_code}")
             data = resp.json()
 
         raw_text = ""
@@ -256,7 +263,8 @@ class GeminiClient:
         if isinstance(parsed, list) and parsed:
             parsed = parsed[0]
         if not isinstance(parsed, dict):
-            raise RuntimeError(f"Unexpected Gemini brief JSON shape: {raw_text[:200]}")
+            logger.warning("Unexpected Gemini brief JSON shape: %s", raw_text[:200])
+            raise UserFacingError("Gemini returned an unexpected scene description")
 
         return SceneBrief(
             scene_title=str(parsed.get("scene_title") or "Szene").strip()[:120],
@@ -299,9 +307,8 @@ class GeminiClient:
         async with httpx.AsyncClient(timeout=150.0) as client:
             resp = await client.post(url, headers=self._headers(), json=payload)
             if resp.status_code >= 400:
-                raise RuntimeError(
-                    f"Gemini image API error ({model}) {resp.status_code}: {resp.text[:400]}"
-                )
+                logger.warning("Gemini image API error: %s", self._loggable_body(resp))
+                raise UserFacingError(f"Gemini image API error ({model}) {resp.status_code}")
             data = resp.json()
 
         for cand in data.get("candidates", []):
@@ -325,7 +332,7 @@ class GeminiClient:
         image_size: str = "2K",
     ) -> GeneratedImage:
         if not self.api_key:
-            raise RuntimeError("GEMINI_API_KEY is not configured")
+            raise UserFacingError("GEMINI_API_KEY is not configured")
 
         model = self.select_image_model(style)
         result = await self._call_image_endpoint(
@@ -355,4 +362,4 @@ class GeminiClient:
         if retry is not None:
             return retry
 
-        raise RuntimeError(f"Gemini image model ({model}) returned no image data after retry.")
+        raise UserFacingError(f"Gemini image model ({model}) returned no image data after retry.")

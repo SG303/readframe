@@ -7,6 +7,7 @@ from typing import Any
 
 from app.config import Config
 from app.db import Database, utc_now_iso
+from app.errors import NotFoundError, UserFacingError, client_message
 from app.frame import FrameStatus, SamsungFrameClient, ensure_derivative
 from app.gemini import GeminiClient
 from app.readwise import ReadwiseClient
@@ -242,7 +243,7 @@ class ReadFrameService:
                 settings = self.db.get_settings()
                 generations_today = self.db.count_generations_today()
                 if not ignore_daily_limit and generations_today >= settings["daily_limit"]:
-                    raise RuntimeError(
+                    raise UserFacingError(
                         f"Daily generation limit reached ({generations_today}/{settings['daily_limit']})."
                     )
 
@@ -251,7 +252,7 @@ class ReadFrameService:
 
                 book = self.db.get_book(doc_id)
                 if not book:
-                    raise KeyError(f"Book not found: {doc_id}")
+                    raise NotFoundError(f"Book not found: {doc_id}")
 
                 html_content = await self.readwise.get_book_html(doc_id)
                 if not book["html_cached"]:
@@ -260,7 +261,7 @@ class ReadFrameService:
                 progress = float(book["reading_progress"] or 0.0)
                 passage, end_char, total_chars = extract_preceding_passage(html_content, progress)
                 if not passage:
-                    raise RuntimeError(
+                    raise UserFacingError(
                         "Not enough preceding read text yet to generate a spoiler-free scene."
                     )
 
@@ -383,13 +384,13 @@ class ReadFrameService:
                             await self._push_image_to_frame(out_path, require_art_mode=True)
                         except Exception as exc:
                             logger.warning("Samsung Frame Art Mode push failed: %s", exc)
-                            self.last_error = f"Frame Art Mode push failed: {exc}"
+                            self.last_error = client_message(exc, "Frame Art Mode push")
 
                 return record
             except Exception as exc:
                 self._consecutive_failures += 1
                 self._last_failure_at = datetime.now(UTC)
-                self.last_error = str(exc)
+                self.last_error = client_message(exc, "Painting")
                 self.db.record_generation_event(
                     book_id=doc_id,
                     outcome="failed",
@@ -403,7 +404,7 @@ class ReadFrameService:
     async def show_image_on_display(self, image_id: str) -> dict[str, Any]:
         img = self.db.get_image(image_id)
         if not img:
-            raise KeyError(f"Image not found: {image_id}")
+            raise NotFoundError(f"Image not found: {image_id}")
         self.db.update_settings({"active_image_id": image_id})
         self.broadcast_current_tv()
         if self.frame.configured:
@@ -415,7 +416,7 @@ class ReadFrameService:
     def set_image_favorite(self, image_id: str, favorite: bool) -> dict[str, Any]:
         updated = self.db.set_image_favorite(image_id, favorite)
         if not updated:
-            raise KeyError(f"Image not found: {image_id}")
+            raise NotFoundError(f"Image not found: {image_id}")
         return updated
 
     def delete_image(self, image_id: str) -> bool:
@@ -435,7 +436,7 @@ class ReadFrameService:
     def get_image_file_path(self, image_id: str, size: str = "full") -> tuple[Path, str]:
         img = self.db.get_image(image_id)
         if not img:
-            raise KeyError(f"Image not found: {image_id}")
+            raise NotFoundError(f"Image not found: {image_id}")
         path = self.config.images_dir / img["file_name"]
         if not path.exists():
             raise FileNotFoundError(f"Image file missing: {path}")
@@ -498,7 +499,8 @@ class ReadFrameService:
         try:
             books = await self.sync_readwise()
         except Exception as exc:
-            self.last_error = f"Readwise sync failed: {exc}"
+            logger.warning("Readwise sync failed: %s", exc)
+            self.last_error = client_message(exc, "Readwise sync")
             self.last_poll_status = "sync_error"
             return self.last_poll_status
 

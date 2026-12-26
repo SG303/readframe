@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Unexpected errors no longer show internal details such as server paths, internal addresses or raw Gemini responses in the app or the API. The app names what failed and points to the server log. Messages such as the daily limit or a missing API key stay as they were.
+
 ## [0.2.0] - 2026-12-25
 
 ### Added

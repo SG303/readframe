@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from app.config import Config, load_config
 from app.db import Database
+from app.errors import client_message
 from app.frame import SamsungFrameClient
 from app.gemini import GeminiClient
 from app.readwise import ReadwiseClient
@@ -215,7 +216,10 @@ def create_app(
                 await svc.refresh_frame_status()
             return svc.get_state()
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            logger.exception("Readwise sync failed")
+            raise HTTPException(
+                status_code=502, detail=client_message(exc, "Readwise sync")
+            ) from exc
 
     @app.post("/api/frame/session/end", dependencies=[Depends(require_api_token)])
     async def end_frame_session() -> dict[str, Any]:
@@ -223,7 +227,10 @@ def create_app(
             await svc.end_frame_session()
             return svc.get_state()
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            logger.exception("Restoring your own art failed")
+            raise HTTPException(
+                status_code=502, detail=client_message(exc, "Restoring your own art")
+            ) from exc
 
     @app.patch("/api/settings", dependencies=[Depends(require_api_token)])
     async def patch_settings(patch: SettingsPatch) -> dict[str, Any]:
@@ -252,10 +259,10 @@ def create_app(
             )
             return {"image": image, "state": svc.get_state()}
         except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            raise HTTPException(status_code=404, detail=client_message(exc, "Painting")) from exc
         except RuntimeError as exc:
             status = 429 if "Daily generation limit" in str(exc) else 502
-            raise HTTPException(status_code=status, detail=str(exc)) from exc
+            raise HTTPException(status_code=status, detail=client_message(exc, "Painting")) from exc
 
     @app.post("/api/images/{image_id}/show", dependencies=[Depends(require_api_token)])
     async def show_image(image_id: str) -> dict[str, Any]:
@@ -263,9 +270,15 @@ def create_app(
             tv = await svc.show_image_on_display(image_id)
             return {"tv": tv, "state": svc.get_state()}
         except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            logger.exception("Showing the picture failed")
+            raise HTTPException(
+                status_code=404, detail=client_message(exc, "Showing the picture")
+            ) from exc
         except Exception as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+            logger.exception("Showing the picture failed")
+            raise HTTPException(
+                status_code=502, detail=client_message(exc, "Showing the picture")
+            ) from exc
 
     @app.patch("/api/images/{image_id}/favorite", dependencies=[Depends(require_api_token)])
     async def favorite_image(image_id: str, patch: FavoritePatch) -> dict[str, Any]:
@@ -273,7 +286,7 @@ def create_app(
             svc.set_image_favorite(image_id, patch.favorite)
             return svc.get_state()
         except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            raise HTTPException(status_code=404, detail="Image not found") from exc
 
     @app.delete("/api/images/{image_id}", dependencies=[Depends(require_api_token)])
     async def delete_image(image_id: str) -> dict[str, Any]:
@@ -290,7 +303,8 @@ def create_app(
         try:
             path, mime = svc.get_image_file_path(image_id, size=size)
         except (KeyError, FileNotFoundError) as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
+            logger.warning("Image file unavailable: %s", exc)
+            raise HTTPException(status_code=404, detail="Image not found") from exc
         return FileResponse(
             path,
             media_type=mime,
