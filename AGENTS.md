@@ -92,7 +92,9 @@ bump means new features or a breaking change, and a PATCH bump means fixes only.
 - **Painting sessions:** Automatic generation is off by default (`paused` setting)
   and only starts by an explicit user action. `should_stop_painting` turns it off
   again after `session_idle_minutes` without reading progress; keep that check
-  ahead of any paid call in `run_poll_cycle`.
+  ahead of any paid call in `run_poll_cycle`. While painting in Art Mode, the
+  Frame's motion timer is off; the user's value is kept in `saved_motion_timer`
+  until the TV has accepted it back.
 - **Book opt-in & style routing:** Track only explicitly enabled EPUBs. Route
   painterly styles (`museum_oil`, `impressionism`, `watercolor`, `ink_wash`) to
   `GEMINI_OIL_IMAGE_MODEL` (`gemini-3-pro-image`) and photographic styles
