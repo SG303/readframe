@@ -124,6 +124,7 @@ class Database:
             "image_size": raw.get("image_size", "2K"),
             "night_dim_enabled": raw.get("night_dim_enabled", "1") == "1",
             "active_image_id": raw.get("active_image_id", "") or None,
+            "saved_motion_timer": raw.get("saved_motion_timer", ""),
         }
 
     def update_settings(self, updates: dict[str, Any]) -> dict[str, Any]:
@@ -155,6 +156,8 @@ class Database:
             mapping["night_dim_enabled"] = "1" if updates["night_dim_enabled"] else "0"
         if "active_image_id" in updates:
             mapping["active_image_id"] = updates["active_image_id"] or ""
+        if "saved_motion_timer" in updates:
+            mapping["saved_motion_timer"] = updates["saved_motion_timer"]
 
         with self._connect() as conn:
             for k, v in mapping.items():

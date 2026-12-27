@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-27
+
+### Fixed
+
+- The Frame no longer goes into standby while you sit still and read. While **Paint while I read** is on, ReadFrame switches the TV's motion timer off, and sets it back to your own value when painting stops.
+
 ## [0.2.1] - 2026-12-26
 
 ### Security
@@ -43,7 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web app now works with `READFRAME_API_TOKEN` set: it asks for the token once and remembers it on the device.
 - Deleting the picture shown on The Frame in the web app replaces it there with the current picture, or restores your own art when none is left.
 
-[Unreleased]: https://github.com/SG303/readframe/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/SG303/readframe/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/SG303/readframe/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/SG303/readframe/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/SG303/readframe/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/SG303/readframe/releases/tag/v0.1.0

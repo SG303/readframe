@@ -76,6 +76,7 @@ class ReadFrameService:
         )
         self._consecutive_failures: int = 0
         self._last_failure_at: datetime | None = None
+        self._standby_blocked: bool = False
         self.config.images_dir.mkdir(parents=True, exist_ok=True)
         self.config.books_dir.mkdir(parents=True, exist_ok=True)
         self.config.derivatives_dir.mkdir(parents=True, exist_ok=True)
@@ -226,6 +227,32 @@ class ReadFrameService:
             uploaded_content_ids=[],
             last_activity_at="",
         )
+
+    async def _block_standby(self) -> None:
+        """Switch the Frame's motion timer off, because a reader hardly moves."""
+        if self._standby_blocked:
+            return
+        try:
+            timer = await self.frame.get_motion_timer()
+            if timer not in (None, "off"):
+                # Save first, so the user's setting survives a crash or restart.
+                self.db.update_settings({"saved_motion_timer": timer})
+                await self.frame.set_motion_timer("off")
+            self._standby_blocked = True
+        except Exception as exc:
+            logger.info("Could not switch the Frame motion timer off, will retry: %s", exc)
+
+    async def _allow_standby(self) -> None:
+        """Give the Frame its own motion timer back; retried every poll until it worked."""
+        self._standby_blocked = False
+        timer = self.db.get_settings()["saved_motion_timer"]
+        if not timer or not self.frame.configured:
+            return
+        try:
+            await self.frame.set_motion_timer(timer)
+            self.db.update_settings({"saved_motion_timer": ""})
+        except Exception as exc:
+            logger.info("Could not restore the Frame motion timer, will retry: %s", exc)
 
     async def generate_for_book(
         self,
@@ -477,6 +504,9 @@ class ReadFrameService:
             except Exception as exc:
                 logger.warning("Failed to auto-restore Frame session: %s", exc)
 
+        if settings["paused"]:
+            await self._allow_standby()
+
         if not self.readwise.configured:
             self.last_poll_status = "readwise_not_configured"
             return self.last_poll_status
@@ -490,6 +520,8 @@ class ReadFrameService:
         if self.frame.configured:
             status = await self.refresh_frame_status()
             frame_ready = status.reachable and status.art_mode_on
+            if frame_ready:
+                await self._block_standby()
         display_present = frame_ready or (self.broadcaster.client_count > 0)
 
         if not display_present:

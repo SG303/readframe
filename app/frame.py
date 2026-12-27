@@ -144,6 +144,31 @@ class SamsungFrameClient:
                 except Exception:
                     pass
 
+    async def get_motion_timer(self) -> str | None:
+        """Return the minutes without motion until standby, "off", or None if the TV has no timer."""
+        tv = self._make_client()
+        try:
+            await tv.start_listening()
+            setting = await tv.get_artmode_settings("motion_timer")
+            # The library returns the whole settings list when the TV lacks this one.
+            return setting["value"] if isinstance(setting, dict) else None
+        finally:
+            try:
+                await tv.close()
+            except Exception:
+                pass
+
+    async def set_motion_timer(self, value: str) -> None:
+        tv = self._make_client()
+        try:
+            await tv.start_listening()
+            await tv.set_motion_timer(value)
+        finally:
+            try:
+                await tv.close()
+            except Exception:
+                pass
+
     async def upload_and_display(self, image_path: Path) -> str:
         """Upload a 4K JPEG (matte='none') and display it immediately in Art Mode."""
         if not self.configured:

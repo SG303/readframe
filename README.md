@@ -69,6 +69,9 @@ book passage using a different visual style:
 - **Paints Only When You Say So:** Turn on **Paint while I read** when you sit
   down at your display. It turns itself off and restores your own art after 25
   minutes without reading progress, so reading elsewhere later costs nothing.
+- **Stays On While You Sit Still:** While **Paint while I read** is on, the
+  Frame's motion timer is off, so it does not go into standby on a motionless
+  reader. Your own timer setting returns when painting stops.
 - **Per-Book Opt-In & Reading Diary (`/`):** Enable tracking per book, pick a
   visual style (`Museum Oil`, `Impressionism`, `65mm Cinema`, `Fine-Art B&W`,
   `Watercolor`, `Ink Wash`, or `Auto`), star favorites, and browse your

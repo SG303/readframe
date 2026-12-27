@@ -140,6 +140,17 @@ class FakeFrame:
         self.current_category_id = "MY-C0002"
         self.uploaded: list[str] = []
         self.restored: list[tuple[str, str | None, list[str]]] = []
+        self.motion_timer: str | None = "15"
+
+    async def get_motion_timer(self) -> str | None:
+        if not self.reachable:
+            raise ConnectionError("TV is off")
+        return self.motion_timer
+
+    async def set_motion_timer(self, value: str) -> None:
+        if not self.reachable:
+            raise ConnectionError("TV is off")
+        self.motion_timer = value
 
     async def get_status(self) -> FrameStatus:
         return FrameStatus(
@@ -495,6 +506,77 @@ async def test_page_turns_restart_the_idle_timeout(tmp_path: Path):
     doc["reading_progress"] = 0.41
     await svc.sync_readwise()
     assert db.get_settings()["reading_active_at"] > "2026-01-01T00:00:00+00:00"
+
+
+async def test_frame_stays_on_while_painting_and_gets_its_motion_timer_back(tmp_path: Path):
+    cfg = _make_config(tmp_path)
+    db = Database(cfg.db_path, tz=cfg.tz)
+    frame = FakeFrame(art_mode_on=False)
+
+    def start_service() -> ReadFrameService:
+        return ReadFrameService(
+            config=cfg,
+            db=db,
+            readwise=FakeReadwise(docs=[], html_map={}),
+            gemini=FakeGemini(),
+            frame=frame,
+        )
+
+    svc = start_service()
+
+    # Only painting in Art Mode touches the user's setting.
+    frame.art_mode_on = True
+    await svc.run_poll_cycle()
+    assert frame.motion_timer == "15"
+    frame.art_mode_on = False
+    db.update_settings({"paused": False})
+    await svc.run_poll_cycle()
+    assert frame.motion_timer == "15"
+    frame.art_mode_on = True
+    await svc.run_poll_cycle()
+    assert frame.motion_timer == "off"
+
+    # A restart while painting must not mistake our "off" for the user's own setting.
+    svc = start_service()
+    await svc.run_poll_cycle()
+    assert frame.motion_timer == "off"
+
+    # The TV is unreachable when painting stops: keep trying until the timer is back.
+    db.update_settings({"paused": True})
+    frame.reachable = False
+    assert await svc.run_poll_cycle() == "paused"
+    frame.reachable = True
+    await svc.run_poll_cycle()
+    assert frame.motion_timer == "15"
+
+    # The next session works too, and later changes by the user are left alone.
+    db.update_settings({"paused": False})
+    await svc.run_poll_cycle()
+    assert frame.motion_timer == "off"
+    db.update_settings({"paused": True})
+    await svc.run_poll_cycle()
+    frame.motion_timer = "60"
+    await svc.run_poll_cycle()
+    assert frame.motion_timer == "60"
+
+
+@pytest.mark.parametrize("own_setting", ["off", None])
+async def test_frame_without_active_motion_timer_is_left_alone(tmp_path: Path, own_setting):
+    cfg = _make_config(tmp_path)
+    db = Database(cfg.db_path, tz=cfg.tz)
+    frame = FakeFrame()
+    frame.motion_timer = own_setting
+    svc = ReadFrameService(
+        config=cfg,
+        db=db,
+        readwise=FakeReadwise(docs=[], html_map={}),
+        gemini=FakeGemini(),
+        frame=frame,
+    )
+    for paused in (False, True):
+        db.update_settings({"paused": paused})
+        await svc.run_poll_cycle()
+        assert frame.motion_timer == own_setting
 
 
 def test_pwa_shell_is_installable_and_never_needs_the_api_token(tmp_path: Path):
