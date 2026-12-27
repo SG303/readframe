@@ -1,0 +1,388 @@
+"""Main user flows of the web app (/) and the browser display (/tv) in a real browser.
+
+The real app runs on a free loopback port with a temporary data folder. Readwise, Gemini and
+the Frame are fakes, and every attempt to reach another host is blocked and fails the test.
+"""
+
+import asyncio
+import os
+import re
+import socket
+import sys
+import threading
+import time
+from datetime import datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from zoneinfo import ZoneInfo
+
+import pytest
+import uvicorn
+from conftest import TEST_FAILED
+from PIL import Image
+from playwright.sync_api import Error, Page, expect, sync_playwright
+from test_core import SAMPLE_HTML, FakeFrame, FakeGemini, FakeReadwise, _make_config
+
+from app.db import Database
+from app.main import create_app
+from app.service import ReadFrameService
+
+TRACE_DIR = Path(__file__).resolve().parent.parent / "test-results"
+NOON = datetime(2026, 3, 14, 12, 0, tzinfo=ZoneInfo("Europe/Zurich"))
+DESKTOP = {"viewport": {"width": 1280, "height": 800}}
+PHONE = {"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True}
+
+BOOKS = [
+    # id, title, author, progress
+    ("lighthouse", "The Salt Lighthouse", "Ada Example", 0.62),
+    ("observatory", "The Paper Observatory", "Ben Sample", 0.62),
+]
+PICTURES = [
+    # id, title, progress; all from the first book, the last one is on display
+    ("pic-harbour", "Harbour at Dawn", 0.1),
+    ("pic-stairs", "Spiral Stairs", 0.3),
+    ("pic-storm", "Storm Lantern", 0.5),
+]
+
+expect.set_options(timeout=10_000)
+
+# ---------- No contact with the outside ----------
+
+_blocked: list[str] | None = None  # Collects attempts while a test server runs.
+
+
+def _block_network(event: str, args: tuple) -> None:
+    if _blocked is None or event not in {
+        "socket.connect",
+        "socket.getaddrinfo",
+        "socket.gethostbyname",
+        "socket.sendto",
+        "socket.sendmsg",
+    }:
+        return
+    # The app only answers requests; with the fakes in place it has no reason to call anyone.
+    target = args[0] if event.startswith("socket.get") else args[-1]
+    _blocked.append(f"server: {event} {target}")
+    raise PermissionError(f"Network access is blocked in browser tests: {target}")
+
+
+# An audit hook sees every Python socket, whichever library opens it.
+sys.addaudithook(_block_network)
+
+
+# ---------- Fixtures ----------
+
+
+class SlowGemini(FakeGemini):
+    """Paints only once `finish` is set, or fails with `error`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.finish = threading.Event()
+        self.finish.set()
+        self.error: Exception | None = None
+
+    async def generate_image(self, **kwargs):
+        while not self.finish.is_set():
+            await asyncio.sleep(0.01)
+        if self.error:
+            raise self.error
+        return await super().generate_image(**kwargs)
+
+
+@pytest.fixture(scope="module")
+def browser():
+    # Module scope on purpose: an open sync Playwright would break the async tests elsewhere.
+    with sync_playwright() as playwright:
+        try:
+            # Resolver rules also cover what page events cannot see, such as redirects.
+            browser = playwright.chromium.launch(
+                args=["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"]
+            )
+        except Error as exc:
+            if "Executable doesn't exist" not in exc.message:
+                raise
+            message = "Browser missing. Run: uv run playwright install --only-shell chromium"
+            if os.environ.get("CI"):
+                pytest.fail(message)
+            pytest.skip(message)
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def server(tmp_path: Path):
+    global _blocked
+
+    cfg = _make_config(tmp_path)
+    db = Database(cfg.db_path, tz=cfg.tz)
+    docs = [
+        {"id": doc_id, "title": title, "author": author, "reading_progress": progress}
+        for doc_id, title, author, progress in BOOKS
+    ]
+    db.upsert_books_from_readwise(docs)
+    gemini = SlowGemini()
+    frame = FakeFrame(configured=False)
+    service = ReadFrameService(
+        config=cfg,
+        db=db,
+        readwise=FakeReadwise(docs, {doc["id"]: SAMPLE_HTML for doc in docs}),
+        gemini=gemini,
+        frame=frame,
+    )
+    for index, (image_id, title, progress) in enumerate(PICTURES):
+        Image.new("RGB", (320, 180), (60 * index, 90, 120)).save(cfg.images_dir / f"{image_id}.jpg")
+        db.add_image(
+            image_id=image_id,
+            book_id="lighthouse",
+            file_name=f"{image_id}.jpg",
+            mime_type="image/jpeg",
+            progress=progress,
+            scene_title=title,
+            prompt="",
+            style="museum_oil",
+            created_at=(NOON - timedelta(days=3 - index)).isoformat(),
+        )
+
+    # The poller stays off, so nothing happens that a test did not ask for.
+    app = create_app(config=cfg, service=service, start_poller=False)
+    # uvloop would open connections past the audit hook.
+    uv_server = uvicorn.Server(uvicorn.Config(app, loop="asyncio", log_level="warning"))
+    sock = socket.create_server(("127.0.0.1", 0))
+    _blocked = blocked = []
+    thread = threading.Thread(target=uv_server.run, kwargs={"sockets": [sock]}, daemon=True)
+    thread.start()
+    try:
+        deadline = time.monotonic() + 10
+        while not uv_server.started:
+            assert thread.is_alive() and time.monotonic() < deadline, "Test server did not start"
+            time.sleep(0.01)
+        yield SimpleNamespace(
+            url=f"http://127.0.0.1:{sock.getsockname()[1]}",
+            db=db,
+            gemini=gemini,
+            frame=frame,
+            displays=service.broadcaster,
+        )
+    finally:
+        gemini.finish.set()
+        uv_server.should_exit = True
+        thread.join(timeout=10)
+        _blocked = None
+    assert not thread.is_alive(), "Test server did not stop"
+    assert blocked == []
+
+
+@pytest.fixture
+def open_page(browser, server, request):
+    """Open a path in a fresh browser profile. The page clock starts at `now`.
+
+    With `freeze` no timer fires: no polling, and toasts stay. Service workers are blocked,
+    so every test gets the files under test and never a cached copy.
+    """
+    contexts = []
+    problems: list[str] = []
+
+    def check_url(url: str) -> None:
+        if not url.startswith((server.url + "/", "data:")):
+            problems.append(f"browser: request to {url}")
+
+    def _open(path: str, *, now: datetime = NOON, freeze: bool = True, **options) -> Page:
+        context = browser.new_context(
+            base_url=server.url,
+            service_workers="block",
+            timezone_id="Europe/Zurich",
+            **(options or DESKTOP),
+        )
+        contexts.append(context)
+        context.tracing.start(screenshots=True, snapshots=True)
+        context.on("request", lambda request: check_url(request.url))
+        context.on("weberror", lambda error: problems.append(f"script error: {error.error}"))
+        context.clock.install(time=now)
+        if freeze:
+            context.clock.pause_at(now + timedelta(seconds=1))
+        page = context.new_page()
+        page.on("websocket", lambda ws: problems.append(f"browser: WebSocket to {ws.url}"))
+        page.goto(path)
+        return page
+
+    yield _open
+
+    failed = request.node.stash.get(TEST_FAILED, False) or bool(problems)
+    for number, context in enumerate(contexts, start=1):
+        trace = TRACE_DIR / f"{request.node.name}-{number}.zip"
+        context.tracing.stop(path=trace if failed else None)
+        context.close()
+    assert problems == []
+
+
+def player(page: Page):
+    return page.get_by_role("region", name="On display")
+
+
+def picture(page: Page, title: str):
+    return page.locator("#grid").get_by_role("button", name=title)
+
+
+# ---------- Web app ----------
+
+
+def test_start_view_shows_the_gallery_and_the_current_picture(server, open_page):
+    page = open_page("/")
+
+    expect(player(page).get_by_role("heading", name="Storm Lantern")).to_be_visible()
+    # 1920 px wide means that the sharp picture really loaded, not just its frame.
+    expect(player(page).get_by_role("img", name="Storm Lantern")).to_have_js_property(
+        "naturalWidth", 1920
+    )
+    expect(page.locator("#grid button")).to_have_count(3)
+    expect(picture(page, "Storm Lantern, The Salt Lighthouse, on display")).to_be_visible()
+    expect(picture(page, "Harbour at Dawn").locator("img")).to_have_js_property("naturalWidth", 640)
+
+    picture(page, "Spiral Stairs").click()
+    expect(player(page).get_by_role("heading", name="Spiral Stairs")).to_be_visible()
+    player(page).get_by_role("button", name="Previous picture").click()
+    expect(player(page).get_by_role("heading", name="Harbour at Dawn")).to_be_visible()
+
+    # The web app must never count as a display, because displays enable paid generation.
+    assert server.displays.client_count == 0
+
+
+def test_phone_opens_a_picture_and_keeps_a_favourite(open_page):
+    page = open_page("/", **PHONE)
+
+    expect(player(page).get_by_role("heading", name="Storm Lantern")).to_be_visible()
+    player(page).get_by_role("link", name="Close").tap()
+    for tab in ("Books", "Settings", "Pictures"):
+        page.get_by_role("link", name=tab, exact=True).tap()
+        expect(page.get_by_role("heading", name=tab, exact=True)).to_be_visible()
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), tab
+
+    picture(page, "Harbour at Dawn").tap()
+    expect(player(page).get_by_role("heading", name="Harbour at Dawn")).to_be_in_viewport()
+    heart = player(page).get_by_role("button", name="Favourite")
+    heart.tap()
+    expect(heart).to_have_attribute("aria-pressed", "true")
+
+    page.goto("/#pictures")
+    page.reload()
+    page.get_by_role("button", name="Favourites").tap()
+    expect(page.locator("#grid button")).to_have_count(1)
+    expect(picture(page, "Harbour at Dawn")).to_be_visible()
+
+
+def test_book_can_be_switched_on_and_off(server, open_page):
+    page = open_page("/#books")
+    switch = page.get_by_role("switch", name="Paint The Paper Observatory")
+    painted = page.get_by_role("heading", name="Painted while you read")
+
+    expect(switch).not_to_be_checked()
+    expect(painted).to_be_hidden()
+    switch.click()
+    expect(painted).to_be_visible()
+    page.reload()
+    expect(switch).to_be_checked()
+    assert [b["doc_id"] for b in server.db.list_books() if b["enabled"]] == ["observatory"]
+
+    switch.click()
+    expect(painted).to_be_hidden()
+    page.reload()
+    expect(switch).not_to_be_checked()
+    assert not any(b["enabled"] for b in server.db.list_books())
+    assert server.gemini.calls == []
+
+
+def test_new_picture_is_painted_in_the_chosen_style(server, open_page):
+    server.gemini.finish.clear()
+    page = open_page("/#books")
+
+    page.locator("#bookList").get_by_role("button", name="The Paper Observatory").click()
+    sheet = page.get_by_role("dialog", name="New picture for The Paper Observatory")
+    sheet.get_by_role("radio", name="Watercolour").click()
+    sheet.get_by_role("button", name="Paint in watercolour").click()
+
+    expect(player(page).get_by_role("button", name="Painting")).to_be_disabled()
+    server.gemini.finish.set()
+    expect(page.get_by_role("status")).to_have_text("Painted “Scene 1: Storm Over Caladan”")
+    expect(player(page).get_by_role("heading", name="Scene 1")).to_be_visible()
+    expect(player(page).get_by_role("button", name="New picture")).to_be_enabled()
+
+    page.goto("/#pictures")
+    expect(picture(page, "Scene 1: Storm Over Caladan")).to_have_accessible_name(
+        re.compile("The Paper Observatory, on display$")
+    )
+    assert [call["style"] for call in server.gemini.image_calls] == ["watercolor"]
+    assert "FUTURE SPOILER" not in server.gemini.calls[0]["passage"]
+
+
+def test_failed_painting_shows_a_clear_message_and_can_be_repeated(server, open_page):
+    server.gemini.error = RuntimeError("internal detail from 192.0.2.7")
+    page = open_page("/")
+    message = "Painting failed. See the server log for details."
+    notice = player(page).get_by_role("alert")
+
+    def paint() -> None:
+        player(page).get_by_role("button", name="New picture").click()
+        page.get_by_role("button", name="Paint in museum oil").click()
+
+    paint()
+    expect(page.get_by_role("status")).to_have_text(message)
+    expect(notice).to_have_text(message)
+    expect(page.locator("#grid button")).to_have_count(3)
+
+    server.gemini.error = None
+    paint()
+    expect(page.locator("#grid button")).to_have_count(4)
+    expect(notice).to_be_hidden()
+
+
+def test_ending_the_reading_session_brings_back_the_own_art(server, open_page):
+    server.frame.configured = server.frame.reachable = True
+    page = open_page("/")
+
+    picture(page, "Spiral Stairs").click()
+    page.get_by_role("button", name="Show on Frame").click()
+    expect(page.get_by_role("status")).to_have_text("Shown on your Frame")
+    assert server.frame.current_content_id == "MY_RF_001"
+
+    restore = page.get_by_role("button", name="Restore my art")
+    restore.click()
+    expect(page.get_by_role("status")).to_have_text("Your own art is back")
+    expect(restore).to_be_hidden()
+    assert server.frame.restored == [("MY_F0018", "MY-C0002", ["MY_RF_001"])]
+
+
+# ---------- Browser display ----------
+
+
+def test_tv_shows_the_current_picture_and_follows_a_change(server, open_page):
+    tv = open_page("/tv", freeze=False)
+    visible = tv.locator(".art-layer.visible")
+
+    expect(visible).to_have_attribute("src", re.compile("/pic-storm/"))
+    expect(visible).to_have_js_property("naturalWidth", 1920)
+    expect(tv.locator("#idle")).to_have_css("opacity", "0")
+
+    app = open_page("/")
+    expect(player(app).get_by_text("Connected")).to_be_visible()
+    picture(app, "Harbour at Dawn").click()
+    app.get_by_role("button", name="Show on display").click()
+    # Must arrive as a live update: the page's own polling only runs every 30 seconds.
+    expect(visible).to_have_attribute("src", re.compile("/pic-harbour/"))
+    expect(visible).to_have_count(1)
+    assert server.displays.client_count == 1
+
+
+def test_tv_dims_in_the_evening_unless_switched_off(open_page):
+    tv = open_page("/tv", freeze=False, now=NOON.replace(hour=20, minute=30))
+    stage = tv.locator("#stage")
+
+    expect(tv.locator(".art-layer.visible")).to_have_count(1)
+    expect(stage).not_to_contain_class("night-dim")
+    tv.clock.fast_forward("45:00")
+    expect(stage).to_contain_class("night-dim")
+
+    app = open_page("/#settings")
+    app.get_by_role("switch", name="Dim the browser display").click()
+    expect(app.get_by_role("status")).to_have_text("Saved")
+    expect(stage).not_to_contain_class("night-dim")

@@ -146,7 +146,7 @@ See [`.env.example`](.env.example) for all environment variables:
 
 ## Workflows
 
-- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — runs `ruff`, `pytest`, and `./scripts/docker-smoke.sh` on every PR and push to `main`, and publishes new versions to `ghcr.io/sg303/readframe` with a GitHub release.
+- [`.github/workflows/ci.yml`](.github/workflows/ci.yml) — runs `ruff`, `pytest` (including browser tests), and `./scripts/docker-smoke.sh` on every PR and push to `main`, and publishes new versions to `ghcr.io/sg303/readframe` with a GitHub release.
 - [`.github/workflows/workflow-lint.yml`](.github/workflows/workflow-lint.yml) — lints workflows with `actionlint` and `zizmor`.
 - [`.github/workflows/dependabot-auto-merge.yml`](.github/workflows/dependabot-auto-merge.yml) — auto-merges minor and patch Dependabot updates after checks pass.
 

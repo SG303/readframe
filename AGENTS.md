@@ -15,7 +15,10 @@ personal data; English for everything in the repo; talk to me in German.
 ## Commands
 
 - Setup: `uv sync`
-- Test: `uv run pytest`
+- Test: `uv run pytest` (browser tests are skipped with a hint while the browser is missing)
+- Browser for the browser tests, once and after Playwright updates:
+  `uv run playwright install --only-shell chromium`
+- Open the trace of a failed browser test: `uv run playwright show-trace test-results/<file>.zip`
 - Lint and format: `uv run ruff check --fix && uv run ruff format`
 - Docker smoke test: `./scripts/docker-smoke.sh`
 - Prepare a release: `uv run python scripts/release.py <major|minor|patch>` (see Release)
@@ -33,9 +36,11 @@ personal data; English for everything in the repo; talk to me in German.
   source is `app/static/icons/icon.svg` (the icon PNGs are rendered from it)
 - `assets/screenshots/` — web app screenshots shown in `README.md` (sample data only)
 - `scripts/` — release helper (`release.py`) and hardened container smoke test (`docker-smoke.sh`)
-- `tests/` — `pytest` unit & integration test suite (`test_core.py`, `test_release.py`)
+- `tests/` — `pytest` unit & integration test suite (`test_core.py`, `test_release.py`) and
+  browser tests of the main flows in `/` and `/tv` (`test_browser.py`, Playwright for Python);
+  `conftest.py` keeps all tests away from `.env`, credentials and `data/`
 - `Dockerfile` & `compose.yaml` — hardened multi-stage container build (non-root UID 1000, read-only rootfs, healthcheck) and local deployment
-- `.github/workflows/ci.yml` — `uv sync --locked`, `ruff check`, `ruff format --check`, `pytest`, Docker smoke test, and GHCR/GitHub release on `main`
+- `.github/workflows/ci.yml` — `uv sync --locked`, `ruff check`, `ruff format --check`, `pytest` including the browser tests (traces of failures as artifact `browser-traces`), Docker smoke test, and GHCR/GitHub release on `main`
 - `.github/workflows/workflow-lint.yml` — `actionlint` and `zizmor`
 - `.github/workflows/dependabot-auto-merge.yml` & `.github/dependabot.yml`
 
@@ -102,6 +107,10 @@ bump means new features or a breaking change, and a PATCH bump means fixes only.
 - **Error messages:** Only text from `UserFacingError` (`app/errors.py`) may reach the
   client, in responses and in the state. Everything else gets a general message from
   `client_message`, and the details go to the server log without secrets.
+- **Browser tests:** Cover main flows only, without screenshot comparison. They use fakes for
+  Readwise, Gemini and the Frame, and any request to another host must keep failing the test,
+  in the browser and in the server. Never use fixed waits: `open_page` freezes the page clock,
+  so move time with `page.clock`. In CI a missing browser is a failure, never a skip.
 - **Privacy:** Never commit `.env`, TV tokens, cached book HTML (`data/books/`),
   SQLite databases, or generated artwork (`data/images/`). Use generic example
   IPs (`192.0.2.50`) and domains (`example.com`) in all docs and tests.
