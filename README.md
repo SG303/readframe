@@ -128,7 +128,47 @@ next to your couch.
 > [!IMPORTANT]
 > ReadFrame is designed for private LAN or Tailscale use. If you expose it
 > behind a reverse proxy, set `READFRAME_API_TOKEN` in `.env`. The web app
-> asks for it once per device.
+> accepts it as before, or you can sign in with the optional local account.
+> Keep the entire service on a trusted network. Anyone who can open `/tv` can
+> see the current picture and count as a display while painting is on.
+
+### Account and display access
+
+**Without `READFRAME_API_TOKEN`, the app stays open even after account setup.**
+With it set, a valid shared token or account session is needed for the gallery,
+originals, state and controls. Existing devices keep working. Programs should
+send the shared token in `X-API-Token`. Avoid query strings, which proxies and
+browsers may record. A device using the token gets an image-only cookie when
+it reads state. Signing in with a password replaces the saved token on that
+browser. Other devices are unaffected.
+
+1. Open **Settings → Account → Set up account** or choose **Set up account**
+   on the unlock screen. Read `DATA_DIR/setup-code` privately on the server
+   (Compose uses `./data/setup-code`). The file is owner-only and removed
+   after setup. Keep it as private as the shared token.
+2. Enter that code, a username and a password of at least 12 characters.
+   On other devices choose **Sign in**. Each device has its own session.
+   Five failed attempts per address or username cause a one-minute pause.
+3. After 90 days without use, sign in again in place. Only requests rejected
+   before execution can resume. Check the gallery before repeating an action
+   after a connection failure.
+4. **Settings → Account → Change password** signs out other sessions.
+   For a forgotten password run `docker compose exec readframe python -m app.account`
+   or `uv run python -m app.account` locally and follow the private prompts.
+   This ends all account sessions. Neither method rotates the shared token.
+
+Use HTTPS for credentials. A reverse proxy must preserve the public `Host`
+(including a non-default port) and `Origin`, disable caching of API responses
+and allow streaming for `/api/tv/events`. Browser writes require a matching
+Origin. Token clients may omit it. The login cookie uses Secure for HTTPS
+origins even when the upstream connection is HTTP. A forwarded protocol
+header alone cannot change this. Keep proxy headers restricted to trusted
+proxies and avoid logging query strings.
+
+The public display receives only an opaque reference to the current 1080p
+copy and the dimming setting. Switching pictures invalidates the previous
+address. Previously downloaded files and browser caches from older releases
+cannot be recalled. Clear old browser caches on shared devices.
 
 ## Configuration
 
@@ -145,7 +185,7 @@ See [`.env.example`](.env.example) for all environment variables:
 | `DATA_DIR` | Persistent storage (local `./data`, container `/data`) |
 | `BACKUP_DIR` | Dedicated writable directory for SQLite copies (default `DATA_DIR/backups`) |
 | `TIMEZONE` | Local timezone for daily quota resets (default: `Europe/Zurich`) |
-| `READFRAME_API_TOKEN` | Optional shared token for mutating/state API endpoints |
+| `READFRAME_API_TOKEN` | Optional shared token protecting state, controls and gallery files |
 
 ## Backup and restore
 
@@ -153,7 +193,7 @@ Run one instance per data directory. In Compose, leave `DATA_DIR` unset or set i
 to `/data` so the host's `./data` mount is used. Check older environment files
 for a local `./data` override before upgrading. For a separate backup mount,
 set `BACKUP_DIR` to its **container** path and mount it writable by UID 1000.
-Keep backups private. They contain reading history, prompts and settings.
+Keep backups private. They contain reading history, prompts, settings, password hashes and session records. After restoring a backup, reset the password to invalidate restored sessions.
 
 On startup ReadFrame recognises the unversioned 0.2.2 schema. Before each
 pending migration of an existing database it creates and verifies a separate

@@ -111,10 +111,10 @@ def browser():
 
 
 @pytest.fixture
-def server(tmp_path: Path):
+def server(tmp_path: Path, request):
     global _blocked
 
-    cfg = _make_config(tmp_path)
+    cfg = _make_config(tmp_path, api_token=getattr(request, "param", ""))
     db = Database(cfg.db_path, tz=cfg.tz)
     docs = [
         {"id": doc_id, "title": title, "author": author, "reading_progress": progress}
@@ -362,7 +362,9 @@ def test_tv_shows_the_current_picture_and_follows_a_change(server, open_page):
     tv = open_page("/tv", freeze=False)
     visible = tv.locator(".art-layer.visible")
 
-    expect(visible).to_have_attribute("src", re.compile("/pic-storm/"))
+    first = tv.request.get("/api/tv/current").json()["image_url"]
+    assert server.db.get_settings()["active_image_id"] == "pic-storm"
+    expect(visible).to_have_attribute("src", first)
     expect(visible).to_have_js_property("naturalWidth", 1920)
     expect(tv.locator("#idle")).to_have_css("opacity", "0")
 
@@ -371,7 +373,10 @@ def test_tv_shows_the_current_picture_and_follows_a_change(server, open_page):
     picture(app, "Harbour at Dawn").click()
     app.get_by_role("button", name="Show on display").click()
     # Must arrive as a live update: the page's own polling only runs every 30 seconds.
-    expect(visible).to_have_attribute("src", re.compile("/pic-harbour/"))
+    expect(visible).not_to_have_attribute("src", first)
+    expect(visible).to_have_attribute("src", tv.request.get("/api/tv/current").json()["image_url"])
+    assert server.db.get_settings()["active_image_id"] == "pic-harbour"
+    assert tv.request.get(first).status == 404
     expect(visible).to_have_count(1)
     assert server.displays.client_count == 1
 
@@ -389,3 +394,50 @@ def test_tv_dims_in_the_evening_unless_switched_off(open_page):
     app.get_by_role("switch", name="Dim the browser display").click()
     expect(app.get_by_role("status")).to_have_text("Saved")
     expect(stage).not_to_contain_class("night-dim")
+
+
+@pytest.mark.parametrize("server", ["sample"], indirect=True)
+@pytest.mark.parametrize("device", [DESKTOP, PHONE])
+def test_account_transition_and_expired_settings(server, open_page, device):
+    page = open_page("/#settings", **device)
+    page.get_by_label("Access token", exact=True).fill("sample")
+    page.get_by_role("button", name="Unlock").click()
+    expect(page.locator("#connections")).to_contain_text("Verified")
+    page.reload()
+    expect(page.locator("#connections")).to_contain_text("Verified")
+    page.locator("#accountAction").click()
+    sheet = page.locator("#accessSheet")
+    sheet.get_by_label("Setup code").fill(
+        (server.db.db_path.parent / "setup-code").read_text().strip()
+    )
+
+    def sign_in():
+        sheet.get_by_label("Username").fill("reader")
+        sheet.get_by_label("Password", exact=True).fill("sample password")
+        sheet.locator("#accessSubmit").click()
+        expect(sheet).not_to_be_visible()
+
+    sign_in()
+    expect(page.locator("#accessNote")).to_contain_text("Signed in as reader")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    limit = page.locator("#set-limit")
+    limit.fill("23")
+    with server.db._connect() as conn:
+        conn.execute("UPDATE sessions SET last_used='2000-01-01T00:00:00+00:00'")
+    limit.press("Tab")
+    expect(sheet).to_be_visible()
+    expect(limit).to_have_value("23")
+    sign_in()
+    expect(page.get_by_role("status")).to_have_text("Saved")
+    assert server.db.get_settings()["daily_limit"] == 23
+    page.goto("/#books")
+    page.locator("#bookList").get_by_role("button", name="The Paper Observatory").click()
+    with server.db._connect() as conn:
+        conn.execute("DELETE FROM sessions")
+    page.get_by_role("button", name="Paint in museum oil").click()
+    expect(sheet).to_be_visible()
+    assert server.gemini.calls == []
+    sign_in()
+    expect(page.get_by_role("status")).to_contain_text("Painted")
+    assert len(server.gemini.image_calls) == 1
+    assert server.displays.client_count == 0

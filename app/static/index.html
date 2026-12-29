@@ -81,6 +81,12 @@
           <label class="row"><span>Dim the browser display from 21:00 to 07:00</span><input type="checkbox" role="switch" class="switch" id="set-dim" /></label>
           <a class="row" href="/tv" target="_blank" rel="noopener"><span>Open the browser display</span><svg><use href="#i-tv" /></svg></a>
         </div>
+        <h2>Account</h2>
+        <div class="rows">
+          <p class="lead" id="accessNote"></p>
+          <button class="row" type="button" id="accountAction" hidden></button>
+          <button class="row" type="button" id="logout" hidden>Sign out</button>
+        </div>
         <h2>Connections</h2>
         <dl class="rows" id="connections"></dl>
       </section>
@@ -102,7 +108,7 @@
     <header class="player-top">
       <a class="icon-btn close" href="#pictures" aria-label="Close"><svg><use href="#i-down" /></svg></a>
       <p><b id="displayName"></b><span id="displayState"></span></p>
-      <button class="icon-btn" id="moreBtn" type="button" style="visibility: hidden" aria-label="More about this picture"><svg><use href="#i-more" /></svg></button>
+      <button class="icon-btn" id="moreBtn" type="button" aria-label="More about this picture"><svg><use href="#i-more" /></svg></button>
     </header>
     <div class="player-body" id="playerBody" hidden>
       <div class="art" id="art"><img id="artImg" alt="" draggable="false" /></div>
@@ -174,14 +180,38 @@
     </form>
   </dialog>
 
-  <dialog class="sheet small" id="tokenSheet" aria-labelledby="tokenTitle">
-    <form id="tokenForm">
+  <dialog class="sheet" id="accessSheet" aria-labelledby="accessTitle">
+    <form id="accessForm" method="post">
       <div class="sheet-scroll">
-        <h2 id="tokenTitle">Enter your access token</h2>
-        <p class="lead" id="tokenLead">It’s the READFRAME_API_TOKEN from your server’s .env file. This device remembers it.</p>
-        <input class="search" id="tokenInput" type="password" autocomplete="current-password" aria-label="Access token" required />
+        <h2 id="accessTitle"></h2>
+        <p class="lead" id="accessLead"></p>
+        <label>Setup code<input class="search" id="setupCode" autocomplete="one-time-code" required /></label>
+        <label>Username<input class="search" id="username" autocomplete="username" maxlength="80" required /></label>
+        <label>Password<input class="search" type="password" id="password" maxlength="1024" required /></label>
+        <label>Access token<input class="search" type="password" id="tokenInput" autocomplete="off" required /></label>
+        <p role="alert" id="accessError"></p>
+        <button class="row" type="button" id="switchAccess"></button>
       </div>
-      <div class="sheet-foot"><button class="cta" type="submit">Unlock</button></div>
+      <div class="sheet-foot">
+        <button class="cta" id="accessSubmit" type="submit"></button>
+        <button type="button" class="cancel" id="cancelAccess">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="sheet" id="changeSheet" aria-labelledby="changeTitle">
+    <form id="changeForm" method="post">
+      <div class="sheet-scroll">
+        <h2 id="changeTitle">Change password</h2>
+        <p class="lead">Use at least 12 characters. Other devices will be signed out.</p>
+        <label>Current password<input class="search" id="currentPassword" type="password" autocomplete="current-password" required /></label>
+        <label>New password<input class="search" id="newPassword" type="password" minlength="12" maxlength="1024" autocomplete="new-password" required /></label>
+        <p role="alert" id="changeError"></p>
+      </div>
+      <div class="sheet-foot">
+        <button class="cta" type="submit">Change password</button>
+        <button type="button" class="cancel" id="cancelChange">Cancel</button>
+      </div>
     </form>
   </dialog>
 

@@ -60,14 +60,18 @@ def test_upgrade_and_restart(tmp_path):
         assert conn.execute("SELECT title FROM books").fetchone() == ("Story",)
     with closing(db._connect()) as conn:
         for pragma, expected in (
-            ("user_version", 1),
+            ("user_version", 2),
             ("journal_mode", "wal"),
             ("foreign_keys", 1),
             ("busy_timeout", 5000),
         ):
             assert conn.execute(f"PRAGMA {pragma}").fetchone()[0] == expected
+    (previous,) = db.backups.directory.glob("before-v2-*.db")
+    with closing(backup.connect(previous, readonly=True)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (1,)
+        assert conn.execute("SELECT title FROM books").fetchone() == ("Story",)
     Database(path)
-    assert list(db.backups.directory.glob("before-*.db")) == [saved]
+    assert set(db.backups.directory.glob("before-*.db")) == {saved, previous}
 
 
 @pytest.mark.parametrize("fault", ["directory", "verification", "migration", "future", "unknown"])
@@ -103,7 +107,7 @@ def test_daily_rotation_restart_and_failure(tmp_path):
     path = tmp_path / "readframe.db"
     db = Database(path)
     directory = db.backups.directory
-    directory.mkdir()
+    (migration_copy,) = directory.glob("before-v2-*.db")
     unrelated = directory / "before-v1-example.db"
     unrelated.touch()
     now = datetime(2026, 1, 1, 23, 30, tzinfo=UTC)
@@ -111,6 +115,7 @@ def test_daily_rotation_restart_and_failure(tmp_path):
         db.backups.run(now + timedelta(days=i))
     assert sorted(p.name for p in directory.iterdir()) == [
         unrelated.name,
+        migration_copy.name,
         *[f"readframe-2026-01-{day:02}.db" for day in range(4, 18)],
     ]
     last = directory / "readframe-2026-01-17.db"
@@ -132,6 +137,7 @@ def test_daily_failure_is_visible_and_retries(tmp_path, monkeypatch):
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     directory = tmp_path / "external"
     monkeypatch.setenv("BACKUP_DIR", str(directory))
+    Database(tmp_path / "data" / "readframe.db")
     directory.touch()
     app = create_app(config=load_config(), start_poller=False)
     job = app.state.service.db.backups
@@ -194,7 +200,7 @@ def test_daily_copy_includes_committed_wal_without_sidecars(tmp_path):
         writer.commit()
         assert (tmp_path / "readframe.db-wal").stat().st_size > 0
         db.backups.run()
-        (saved,) = db.backups.directory.iterdir()
+        (saved,) = db.backups.directory.glob("readframe-*")
         assert saved.suffix == ".db"
         with closing(sqlite3.connect(saved.as_uri() + "?immutable=1", uri=True)) as copy:
             assert copy.execute(
@@ -209,7 +215,9 @@ def test_restart_after_interrupted_first_start(tmp_path):
     db = Database(path)
     assert db.get_settings()["paused"]
     assert Database(path).healthy()
-    assert not db.backups.directory.exists()
+    (saved,) = db.backups.directory.iterdir()
+    assert saved.name.startswith("before-v2-")
+    backup.verify(saved)
 
 
 @pytest.mark.parametrize(

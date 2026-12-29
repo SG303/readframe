@@ -27,7 +27,7 @@ personal data; English for everything in the repo; talk to me in German.
 
 ## Structure & Workflows
 
-- `app/` — FastAPI application (`main.py`, `service.py`, `db.py`, `migrations.py`, `backup.py`, `readwise.py`,
+- `app/` — FastAPI application (`main.py`, `account.py`, `service.py`, `db.py`, `migrations.py`, `backup.py`, `readwise.py`,
   `gemini.py`, `frame.py`, `errors.py`, `scheduler.py`, `text_window.py`, `config.py`, and
   `static/` for the
   `/` web app, its PWA files and `/tv`)
@@ -36,7 +36,7 @@ personal data; English for everything in the repo; talk to me in German.
   source is `app/static/icons/icon.svg` (the icon PNGs are rendered from it)
 - `assets/screenshots/` — web app screenshots shown in `README.md` (sample data only)
 - `scripts/` — release helper (`release.py`) and hardened container smoke test (`docker-smoke.sh`)
-- `tests/` — `pytest` unit & integration test suite (`test_core.py`, `test_operations.py`, `test_release.py`) and
+- `tests/` — `pytest` unit & integration test suite (`test_core.py`, `test_operations.py`, `test_access.py`, `test_release.py`) and
   browser tests of the main flows in `/` and `/tv` (`test_browser.py`, Playwright for Python);
   `conftest.py` keeps all tests away from `.env`, credentials and `data/`
 - `Dockerfile` & `compose.yaml` — hardened multi-stage container build (non-root UID 1000, read-only rootfs, healthcheck) and local deployment
@@ -82,8 +82,13 @@ bump means new features or a breaking change, and a PATCH bump means fixes only.
   (manual or inactivity timeout), and delete temporary uploads from the TV.
   Only push when `artmode == "on"`.
 - **Fallback display:** Borderless fullscreen `/tv` web route serving resized
-  1080p derivatives (`/api/images/{id}/file?size=tv`), SSE live updates, and
+  1080p derivatives (`/api/tv/image/{key}`, current display only, never fall back to full size), SSE live updates, and
   optional evening dimming (21:00–07:00).
+- **Account transition:** Keep login optional. With `READFRAME_API_TOKEN` set, require
+  the existing token or a local session for controls, state and gallery files.
+  Only the current display copy is public. Keep setup-code private. Reset the
+  password with `uv run python -m app.account`. Only retry explicit access
+  rejections before handler execution, never ambiguous failures.
 - **Web app (`/`):** Plain HTML/CSS/JS in `app/static/` without a build step.
   "Ambilight" design: black room, white controls, the artwork is the only colour.
   It polls `/api/state` and must never subscribe to `/api/tv/events`, because

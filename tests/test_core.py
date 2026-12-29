@@ -640,7 +640,7 @@ def _make_error_client(tmp_path: Path) -> tuple[TestClient, ReadFrameService]:
         frame=FakeFrame(),
     )
     app = create_app(config=cfg, service=svc, start_poller=False)
-    client = TestClient(app, raise_server_exceptions=False)
+    client = TestClient(app, raise_server_exceptions=False, headers={"Origin": "http://testserver"})
     assert client.post("/api/sync").status_code == 200
     return client, svc
 
