@@ -98,7 +98,7 @@ def schema(conn: sqlite3.Connection) -> dict[str, str]:
     return {
         name: " ".join(sql.split())
         for name, sql in conn.execute(
-            "SELECT name, sql FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'"
+            "SELECT name, sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*'"
         )
     }
 
@@ -112,7 +112,16 @@ def migrate(path: Path, directory: Path) -> None:
             version = source.execute("PRAGMA user_version").fetchone()[0]
             if not 0 <= version <= len(MIGRATIONS):
                 raise RuntimeError(f"Unsupported database version {version}")
-            if version == 0:
+            if version == 0 and source.execute("PRAGMA application_id").fetchone()[0]:
+                raise RuntimeError("Unrecognized unversioned ReadFrame database")
+            # Opening in WAL mode can leave a valid header before the first transaction.
+            if (
+                version == 0
+                and source.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone() is None
+                and source.execute("PRAGMA schema_version").fetchone()[0] == 0
+            ):
+                existing = False
+            elif version == 0:
                 with closing(sqlite3.connect(":memory:")) as reference:
                     initial_schema(reference)
                     if schema(source) != schema(reference):

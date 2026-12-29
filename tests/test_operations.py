@@ -200,3 +200,26 @@ def test_daily_copy_includes_committed_wal_without_sidecars(tmp_path):
             assert copy.execute(
                 "SELECT value FROM settings WHERE key='daily_limit'"
             ).fetchone() == ("11",)
+
+
+def test_restart_after_interrupted_first_start(tmp_path):
+    path = tmp_path / "readframe.db"
+    backup.connect(path).close()
+    assert path.stat().st_size > 0
+    db = Database(path)
+    assert db.get_settings()["paused"]
+    assert Database(path).healthy()
+    assert not db.backups.directory.exists()
+
+
+@pytest.mark.parametrize(
+    "statement", ["CREATE TABLE sqliteXdata (id INTEGER)", "PRAGMA application_id=42"]
+)
+def test_foreign_database_is_not_initialized(tmp_path, statement):
+    path = tmp_path / "readframe.db"
+    with closing(backup.connect(path)) as conn:
+        conn.execute(statement)
+    original = path.read_bytes()
+    with pytest.raises(RuntimeError, match="Unrecognized"):
+        Database(path)
+    assert path.read_bytes() == original
