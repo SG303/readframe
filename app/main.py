@@ -2,6 +2,7 @@ import asyncio
 import hmac
 import json
 import logging
+import tomllib
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,9 @@ logging.getLogger("samsungframetv").setLevel(logging.WARNING)
 logger = logging.getLogger("readframe")
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+VERSION = tomllib.loads((STATIC_DIR.parents[1] / "pyproject.toml").read_text())["project"][
+    "version"
+]
 # Browsers must revalidate the app shell so a new release shows up on the next launch.
 REVALIDATE = {"Cache-Control": "no-cache"}
 
@@ -74,7 +78,7 @@ def create_app(
 ) -> FastAPI:
     cfg = config or load_config()
     if service is None:
-        db = Database(cfg.db_path, tz=cfg.tz)
+        db = Database(cfg.db_path, tz=cfg.tz, backup_dir=cfg.backup_dir)
         readwise = ReadwiseClient(cfg.readwise_token, cfg.books_dir)
         gemini = GeminiClient(
             cfg.gemini_api_key,
@@ -110,7 +114,15 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        await asyncio.to_thread(svc.db.backups.run)
+
+        async def backup_loop() -> None:
+            while True:
+                await asyncio.sleep(300)
+                await asyncio.to_thread(svc.db.backups.run)
+
         task: asyncio.Task[None] | None = None
+        backup_task = asyncio.create_task(backup_loop())
         if start_poller:
             if svc.readwise.configured:
                 try:
@@ -135,6 +147,8 @@ def create_app(
         try:
             yield
         finally:
+            backup_task.cancel()
+            await asyncio.gather(backup_task, return_exceptions=True)
             if task:
                 task.cancel()
                 try:
@@ -142,7 +156,7 @@ def create_app(
                 except asyncio.CancelledError:
                     pass
 
-    app = FastAPI(title="ReadFrame", lifespan=lifespan)
+    app = FastAPI(title="ReadFrame", version=VERSION, lifespan=lifespan)
     app.state.service = svc
 
     @app.get("/", response_class=HTMLResponse)
@@ -171,8 +185,10 @@ def create_app(
         return HTMLResponse((STATIC_DIR / "tv.html").read_text(encoding="utf-8"))
 
     @app.get("/api/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    def health() -> dict[str, str]:
+        if not svc.db.healthy():
+            raise HTTPException(status_code=503, detail="Database unavailable")
+        return {"status": "ok", "version": VERSION}
 
     @app.get("/api/state", dependencies=[Depends(require_api_token)])
     async def get_state() -> dict[str, Any]:

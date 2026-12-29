@@ -22,6 +22,7 @@ ENV PATH="/app/.venv/bin:$PATH" \
     TZ=Europe/Zurich
 
 COPY --from=builder /app/.venv /app/.venv
+COPY pyproject.toml ./
 COPY app ./app
 
 RUN python -m compileall -q /app/app \

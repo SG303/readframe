@@ -21,6 +21,7 @@ class Config:
     poll_interval_seconds: int
     timezone_name: str
     api_token: str
+    backup_dir: Path | None = None
 
     @property
     def db_path(self) -> Path:
@@ -66,6 +67,7 @@ def load_config(env_path: Path | None = None) -> Config:
         samsung_frame_port=int(os.environ.get("SAMSUNG_FRAME_PORT", "8002")),
         samsung_frame_name=os.environ.get("SAMSUNG_FRAME_NAME", "ReadFrame").strip() or "ReadFrame",
         data_dir=data_dir,
+        backup_dir=Path(os.environ.get("BACKUP_DIR") or data_dir / "backups").resolve(),
         port=int(os.environ.get("PORT", "8765")),
         poll_interval_seconds=int(os.environ.get("POLL_INTERVAL_SECONDS", "60")),
         timezone_name=os.environ.get("TIMEZONE", "Europe/Zurich").strip() or "Europe/Zurich",

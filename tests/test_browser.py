@@ -256,6 +256,9 @@ def test_phone_opens_a_picture_and_keeps_a_favourite(open_page):
     for tab in ("Books", "Settings", "Pictures"):
         page.get_by_role("link", name=tab, exact=True).tap()
         expect(page.get_by_role("heading", name=tab, exact=True)).to_be_visible()
+        if tab == "Settings":
+            expect(page.locator("#connections")).to_contain_text("Database backup")
+            expect(page.locator("#connections")).to_contain_text("Verified")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), tab
 
     picture(page, "Harbour at Dawn").tap()
