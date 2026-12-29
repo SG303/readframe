@@ -394,6 +394,7 @@ function renderSettings() {
     ["Readwise", s.readwise_configured ? (s.last_sync_at ? `Synced ${ago(s.last_sync_at)}` : "Not synced yet") : "Not set up"],
     ["Gemini", s.gemini_configured ? "Ready" : "Not set up"],
     ["Pictures today", `${state.generations_today} of ${state.settings.daily_limit}`],
+    ["Database backup", s.backup?.at ? `${s.backup.failed ? "Failed" : "Verified"} ${ago(s.backup.at)}` : "Pending"],
   ];
   if (changed("connections", rows)) {
     $("connections").innerHTML = rows.map(([k, v]) => `<div class="row"><dt>${k}</dt><dd>${esc(v)}</dd></div>`).join("");

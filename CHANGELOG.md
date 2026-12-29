@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-29
+
+### Added
+
+- ReadFrame now verifies a database copy before each schema upgrade and keeps 14 daily SQLite backups. Settings shows the latest backup result. See the README for restoring artwork, books and TV pairing separately.
+
+### Fixed
+
+- Health and OpenAPI report the package version. Health returns HTTP 503 when the database is unavailable.
+
 ## [0.2.2] - 2026-12-27
 
 ### Fixed
@@ -49,7 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web app now works with `READFRAME_API_TOKEN` set: it asks for the token once and remembers it on the device.
 - Deleting the picture shown on The Frame in the web app replaces it there with the current picture, or restores your own art when none is left.
 
-[Unreleased]: https://github.com/SG303/readframe/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/SG303/readframe/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/SG303/readframe/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/SG303/readframe/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/SG303/readframe/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/SG303/readframe/compare/v0.1.0...v0.2.0

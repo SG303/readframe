@@ -119,6 +119,7 @@ class ReadFrameService:
             "books": books,
             "images": images,
             "status": {
+                "backup": self.db.backups.status,
                 "readwise_configured": self.readwise.configured,
                 "gemini_configured": self.gemini.configured,
                 "frame_configured": self.frame.configured,

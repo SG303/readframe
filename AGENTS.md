@@ -27,7 +27,7 @@ personal data; English for everything in the repo; talk to me in German.
 
 ## Structure & Workflows
 
-- `app/` — FastAPI application (`main.py`, `service.py`, `db.py`, `readwise.py`,
+- `app/` — FastAPI application (`main.py`, `service.py`, `db.py`, `migrations.py`, `backup.py`, `readwise.py`,
   `gemini.py`, `frame.py`, `errors.py`, `scheduler.py`, `text_window.py`, `config.py`, and
   `static/` for the
   `/` web app, its PWA files and `/tv`)
@@ -36,7 +36,7 @@ personal data; English for everything in the repo; talk to me in German.
   source is `app/static/icons/icon.svg` (the icon PNGs are rendered from it)
 - `assets/screenshots/` — web app screenshots shown in `README.md` (sample data only)
 - `scripts/` — release helper (`release.py`) and hardened container smoke test (`docker-smoke.sh`)
-- `tests/` — `pytest` unit & integration test suite (`test_core.py`, `test_release.py`) and
+- `tests/` — `pytest` unit & integration test suite (`test_core.py`, `test_operations.py`, `test_release.py`) and
   browser tests of the main flows in `/` and `/tv` (`test_browser.py`, Playwright for Python);
   `conftest.py` keeps all tests away from `.env`, credentials and `data/`
 - `Dockerfile` & `compose.yaml` — hardened multi-stage container build (non-root UID 1000, read-only rootfs, healthcheck) and local deployment
@@ -70,6 +70,10 @@ bump means new features or a breaking change, and a PATCH bump means fixes only.
 
 ## Conventions
 
+- **Storage:** Append migrations to `MIGRATIONS` in version order. Never edit a
+  released step or use `executescript` inside one. Keep the verified pre-migration
+  snapshot separate from the 14 daily copies in `BACKUP_DIR` (default
+  `DATA_DIR/backups`). Test restore only with synthetic files.
 - **Primary display target:** Samsung The Frame native Art Mode via local
   WebSocket API (`samsungframetv`, port 8002, token stored in gitignored
   `data/frame_token.txt`). Always capture the active artwork `content_id`

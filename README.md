@@ -19,6 +19,7 @@
 - [Features](#features)
 - [Setup & Running](#setup--running)
 - [Configuration](#configuration)
+- [Backup and restore](#backup-and-restore)
 - [Workflows](#workflows)
 - [Status](#status)
 - [License](#license)
@@ -141,8 +142,51 @@ See [`.env.example`](.env.example) for all environment variables:
 | `GEMINI_TEXT_MODEL` | Curator model (default: `gemini-4-neon`) |
 | `GEMINI_IMAGE_MODEL` | Photographic image model (default: `gemini-nano-banana-3`) |
 | `GEMINI_OIL_IMAGE_MODEL` | Painterly image model (default: `gemini-3-pro-image`) |
+| `DATA_DIR` | Persistent storage (local `./data`, container `/data`) |
+| `BACKUP_DIR` | Dedicated writable directory for SQLite copies (default `DATA_DIR/backups`) |
 | `TIMEZONE` | Local timezone for daily quota resets (default: `Europe/Zurich`) |
 | `READFRAME_API_TOKEN` | Optional shared token for mutating/state API endpoints |
+
+## Backup and restore
+
+Run one instance per data directory. In Compose, leave `DATA_DIR` unset or set it
+to `/data` so the host's `./data` mount is used. Check older environment files
+for a local `./data` override before upgrading. For a separate backup mount,
+set `BACKUP_DIR` to its **container** path and mount it writable by UID 1000.
+Keep backups private. They contain reading history, prompts and settings.
+
+On startup ReadFrame recognises the unversioned 0.2.2 schema. Before each
+pending migration of an existing database it creates and verifies a separate
+`before-v<schema>-<id>.db`. A failed copy or unknown legacy schema stops startup.
+Each migration commits its schema version and changes together. Keep these
+copies until you have confirmed the upgrade. They are never rotated automatically.
+
+At startup and then every five minutes ReadFrame checks whether today's local
+backup is due (`TIMEZONE`). It uses SQLite's online backup API and checks
+`PRAGMA integrity_check` before publishing `readframe-YYYY-MM-DD.db`. The last
+14 daily copies are kept. Settings shows the time and result. Daily failures
+are retried while the app stays available. If an existing daily file fails
+verification, move it aside for inspection so a fresh copy can be made.
+
+**The database alone cannot restore the gallery.** Back up `images/`, `books/`,
+`frame_token.txt` (TV pairing) and your environment secrets separately on the
+host. Keep a second copy off the device. Derivatives can be rebuilt.
+
+1. Stop ReadFrame. Keep the whole old data directory intact, including any
+   SQLite WAL and SHM files. Prepare a new empty directory.
+2. Copy a verified snapshot into it as `readframe.db`. Never mix it with old
+   `-wal` or `-shm` files. Run
+   `sqlite3 -readonly readframe.db 'PRAGMA integrity_check;'` there and proceed
+   only if the single result is `ok`.
+3. Restore the matching `images/`, `books/` and `frame_token.txt` from the host
+   backup. Restore ownership for the app user and restrict the token to mode
+   600. Use the matching app version for a rollback.
+4. Test the restored directory in isolation with external connections disabled
+   and no real credentials. Check books, favourites, original images and
+   pairing file presence. Confirm painting is off before reconnecting services.
+   Point the stopped instance at the restored directory, restore its environment
+   and start it. Check Settings and `/api/health` (status and package version,
+   HTTP 503 if the database is unavailable).
 
 ## Workflows
 
