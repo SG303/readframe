@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Start and stop shortcuts wait until the page is visible and active before changing the painting setting.
+- Installed apps upgrading from 0.4.0 can still sign in with a cached page. The new page uses a separate script address to avoid loading old shortcut behaviour.
 
 ## [0.4.0] - 2026-12-29
 

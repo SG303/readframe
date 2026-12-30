@@ -124,7 +124,14 @@ On Android, long-press the app icon for **Start painting** and **Stop painting**
 Drag either one onto the home screen to get its own icon. Opening
 `/?painting=start` or `/?painting=stop` does the same, for example from an NFC tag
 next to your couch. Shortcuts wait for a visible page and any required sign-in.
-Preloading a link does not change the painting setting.
+Preloading a link does not change the painting setting in 0.5.0.
+
+When upgrading an installed app from 0.4.0, open the main icon online first,
+then reopen it before using shortcuts. The previous page can still sign in
+while the new script loads. Program keys appear in Settings after the updated
+page loads and you sign in. If both the page and script still come from the
+old cache, the old shortcut behaviour remains, including possible activation
+during preload. An update cannot change code already running offline.
 
 > [!IMPORTANT]
 > ReadFrame is designed for private LAN or Tailscale use. If you expose it

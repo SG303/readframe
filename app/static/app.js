@@ -708,7 +708,8 @@ async function updateAccount() {
     ? `Signed in as ${account.username}. Sign in again after 90 days without use. ${policy}` : policy;
   $("accountAction").hidden = false;
   $("accountAction").textContent = account.username ? "Change password" : account.configured ? "Sign in" : "Set up account";
-  $("logout").hidden = $("manageKeys").hidden = !account.username;
+  $("logout").hidden = !account.username;
+  if ($("manageKeys")) $("manageKeys").hidden = !account.username;
 }
 
 async function keyAction(work) {
@@ -750,31 +751,34 @@ async function listKeys() {
   }
 }
 
-$("manageKeys").onclick = () => {
-  $("keyList").replaceChildren();
-  $("keyResult").hidden = true;
-  $("keyList").hidden = $("keyNameLabel").hidden = $("createKey").hidden = false;
-  $("keySheet").showModal();
-  keyAction(listKeys);
-};
-$("keySheet").oncancel = (event) => { if ($("closeKeys").disabled) event.preventDefault(); };
-$("closeKeys").onclick = () => $("keySheet").close();
-$("keySheet").onclose = () => {
-  $("keyForm").reset();
-  $("keyList").replaceChildren();
-};
-$("newKey").onclick = () => $("newKey").select();
-$("keyForm").onsubmit = (event) => {
-  event.preventDefault();
-  if ($("createKey").disabled || $("createKey").hidden) return;
-  keyAction(async () => {
-    const result = await accountRequest("/keys", { name: $("keyName").value });
-    $("keyList").hidden = $("keyNameLabel").hidden = $("createKey").hidden = true;
-    $("keyResult").hidden = false;
-    $("newKey").value = result.key;
-    $("newKey").select();
-  });
-};
+// The v3 worker may have served the previous HTML while updating this script.
+if ($("manageKeys")) {
+  $("manageKeys").onclick = () => {
+    $("keyList").replaceChildren();
+    $("keyResult").hidden = true;
+    $("keyList").hidden = $("keyNameLabel").hidden = $("createKey").hidden = false;
+    $("keySheet").showModal();
+    keyAction(listKeys);
+  };
+  $("keySheet").oncancel = (event) => { if ($("closeKeys").disabled) event.preventDefault(); };
+  $("closeKeys").onclick = () => $("keySheet").close();
+  $("keySheet").onclose = () => {
+    $("keyForm").reset();
+    $("keyList").replaceChildren();
+  };
+  $("newKey").onclick = () => $("newKey").select();
+  $("keyForm").onsubmit = (event) => {
+    event.preventDefault();
+    if ($("createKey").disabled || $("createKey").hidden) return;
+    keyAction(async () => {
+      const result = await accountRequest("/keys", { name: $("keyName").value });
+      $("keyList").hidden = $("keyNameLabel").hidden = $("createKey").hidden = true;
+      $("keyResult").hidden = false;
+      $("newKey").value = result.key;
+      $("newKey").select();
+    });
+  };
+}
 
 function accessFields(mode) {
   accessMode = mode;
@@ -796,7 +800,7 @@ function accessFields(mode) {
 
 function lock() {
   if ($("locked").open) return;
-  $("keySheet").close();
+  $("keySheet")?.close();
   clearTimeout(pollTimer);
   $("toast").hidePopover();
   // Hiding a focused input can fire change. Keep that draft local.

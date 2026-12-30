@@ -288,6 +288,12 @@ def create_app(
     async def service_worker() -> FileResponse:
         return FileResponse(STATIC_DIR / "sw.js", media_type="text/javascript", headers=REVALIDATE)
 
+    # The v3 worker matches by pathname, ignoring query strings. A distinct
+    # path keeps its cached script out of the new HTML during an upgrade.
+    @app.get("/static/app-v4.js", openapi_extra={"x-access": "open"})
+    async def app_script() -> FileResponse:
+        return FileResponse(STATIC_DIR / "app.js", media_type="text/javascript", headers=REVALIDATE)
+
     app.mount("/static", RevalidatedStaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/tv", response_class=HTMLResponse, openapi_extra={"x-access": "open"})

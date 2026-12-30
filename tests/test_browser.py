@@ -19,12 +19,13 @@ from zoneinfo import ZoneInfo
 import pytest
 import uvicorn
 from conftest import TEST_FAILED
+from fastapi.responses import Response
 from PIL import Image
 from playwright.sync_api import Error, Page, expect, sync_playwright
 from test_core import SAMPLE_HTML, FakeFrame, FakeGemini, FakeReadwise, _make_config
 
 from app.db import Database
-from app.main import create_app
+from app.main import STATIC_DIR, create_app
 from app.service import ReadFrameService
 
 TRACE_DIR = Path(__file__).resolve().parent.parent / "test-results"
@@ -146,6 +147,19 @@ def server(tmp_path: Path, request):
 
     # The poller stays off, so nothing happens that a test did not ask for.
     app = create_app(config=cfg, service=service, start_poller=False)
+
+    @app.get("/v3.js")
+    def old_worker(fail: str):
+        # v3 used the same network-first worker. Fail one fetch inside the
+        # worker, where Playwright page routing cannot intercept it.
+        assert fail in {"/", "/static/app.js"}
+        worker = (STATIC_DIR / "sw.js").read_text().replace("shell-v4", "shell-v3")
+        worker = worker.replace("/static/app-v4.js", "/static/app.js")
+        worker = worker.replace(
+            "fetch(request).then", f"(path === {fail!r} ? Promise.reject() : fetch(request)).then"
+        )
+        return Response(worker, media_type="text/javascript")
+
     # uvloop would open connections past the audit hook.
     uv_server = uvicorn.Server(uvicorn.Config(app, loop="asyncio", log_level="warning"))
     sock = socket.create_server(("127.0.0.1", 0))
@@ -585,17 +599,85 @@ def test_settings_wait_for_initial_state_before_accepting_changes(server, open_p
     assert not server.db.get_settings()["night_dim_enabled"]
 
 
+def install_v3(page, fail):
+    # Reconstruct the two relevant 0.4.0 differences without a checkout of
+    # the previous release: no key controls and an unguarded launch action.
+    html = (STATIC_DIR / "index.html").read_text().replace("/static/app-v4.js", "/static/app.js")
+    html = re.sub(r'<button [^>]*id="manageKeys".*?</button>', "", html)
+    html = re.sub(r'<dialog [^>]*id="keySheet".*?</dialog>', "", html, flags=re.S)
+    script = (STATIC_DIR / "app.js").read_text()
+    script = script.replace("if (document.prerendering || document.hidden) return;", "")
+    script = re.sub(
+        r"async function keyAction.*?function accessFields",
+        "function accessFields",
+        script,
+        flags=re.S,
+    )
+    script = re.sub(r".*manageKeys.*|.*keySheet.*", "", script)
+    page.evaluate(
+        """async ([fail, html, script]) => {
+        const sw = navigator.serviceWorker;
+        await sw.register("/v3.js?fail=" + fail);
+        await sw.ready;
+        if (!sw.controller) await new Promise(resolve => sw.addEventListener("controllerchange", resolve, {once:true}));
+        const cache = await caches.open("readframe-shell-v3");
+        await cache.put("/", new Response(html, {headers: {"Content-Type": "text/html; charset=utf-8"}}));
+        await cache.put("/static/app.js", new Response(script, {headers: {"Content-Type": "text/javascript"}}));
+    }""",
+        [fail, html, script],
+    )
+
+
+def check_v4(page):
+    assert (
+        page.evaluate("""async () => {
+        const sw = navigator.serviceWorker;
+        if (!sw.controller.scriptURL.endsWith("/sw.js"))
+            await new Promise(resolve => sw.addEventListener("controllerchange", resolve, {once:true}));
+        const worker = sw.controller;
+        if (worker.state !== "activated")
+            await new Promise(resolve => worker.addEventListener("statechange", resolve, {once:true}));
+        return worker.state;
+    }""")
+        == "activated"
+    )
+    assert page.evaluate("caches.keys()") == ["readframe-shell-v4"]
+
+
+@pytest.mark.parametrize("fail", ["/", "/static/app.js"])
+def test_installed_pwa_upgrade(server, open_page, fail):
+    page = open_page("/api/health", service_workers="allow")
+    install_v3(page, fail)
+    page.add_init_script(
+        "Object.defineProperty(document, 'prerendering', {value:true, configurable:true})"
+    )
+    writes = []
+    page.on("request", lambda req: writes.append(req.url) if req.method == "PATCH" else None)
+    page.goto("/?painting=start")
+    expect(page.locator("#manageKeys")).to_have_count(0 if fail == "/" else 1)
+    expect(page.locator("#connections")).to_contain_text("Verified")
+    check_v4(page)
+    assert not writes
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'prerendering', {value:false});
+        document.dispatchEvent(new Event('prerenderingchange'));
+    }""")
+    expect(page.get_by_role("status")).to_contain_text("Painting started")
+    assert len(writes) == 1
+    page.context.set_offline(True)
+    page.goto("/")
+    expect(page.locator("#playerOffline")).to_be_visible()
+    expect(page.locator("#manageKeys")).to_have_count(1)
+    assert len(writes) == 1
+
+
 @pytest.mark.parametrize("server", ["sample"], indirect=True)
 def test_shortcuts_wait_for_activation_and_sign_in(server, open_page):
     page = open_page("/api/health", service_workers="allow")
-    page.evaluate("async () => (await caches.open('readframe-shell-v3')).add('/')")
+    install_v3(page, "/")
     page.goto("/#settings")
-    page.evaluate("navigator.serviceWorker.ready.then(() => true)")
-    page.evaluate("""async () => {
-        const sw = navigator.serviceWorker;
-        if (!sw.controller) await new Promise(resolve => sw.addEventListener("controllerchange", resolve, {once:true}));
-    }""")
-    assert page.evaluate("caches.keys()") == ["readframe-shell-v4"]
+    expect(page.locator("#manageKeys")).to_have_count(0)
+    check_v4(page)
     page.get_by_label("Access token", exact=True).fill("sample")
     page.locator("#accessSubmit").click()
     expect(page.locator("#connections")).to_contain_text("Verified")
