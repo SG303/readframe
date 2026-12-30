@@ -518,3 +518,45 @@ def test_lost_paint_response_does_not_replay(server, open_page):
     expect(page.locator("#grid button")).to_have_count(4)
     page.clock.fast_forward(12000)
     assert len(server.gemini.image_calls) == 1
+
+
+@pytest.mark.parametrize("failure", ["network", "500"])
+def test_failed_limit_save_keeps_visible_draft_until_explicit_retry(server, open_page, failure):
+    page = open_page("/#settings", **PHONE)
+    limit = page.locator("#set-limit")
+    notice = page.locator("#draftNotice")
+    expect(limit).to_have_value("15")
+    writes = []
+
+    def fail_first_write(route):
+        writes.append(route.request.post_data_json)
+        if len(writes) > 1:
+            route.continue_()
+        elif failure == "network":
+            route.abort()
+        else:
+            route.fulfill(status=500, json={"detail": "Save failed"})
+
+    page.route("**/api/settings", fail_first_write)
+    limit.fill("5")
+    limit.press("Tab")
+    expect(notice).to_be_visible()
+    expect(notice).to_contain_text("Unsaved changes")
+    expect(notice).to_contain_text("Last confirmed daily limit: 15")
+    assert server.db.get_settings()["daily_limit"] == 15
+    server.db.update_settings({"interval_minutes": 17})
+    page.clock.fast_forward(12000)
+    expect(page.locator("#set-interval")).to_have_value("17")
+    expect(limit).to_have_value("5")
+    expect(notice).to_be_visible()
+    expect(notice).to_contain_text("Last confirmed daily limit: 15")
+    assert writes == [{"daily_limit": 5}]
+
+    notice.get_by_role("button", name="Save changes").click()
+    expect(notice).to_be_hidden()
+    assert server.db.get_settings()["daily_limit"] == 5
+    limit.fill("6")
+    limit.press("Tab")
+    expect(page.locator("#connections")).to_contain_text("0 of 6")
+    expect(notice).to_be_hidden()
+    assert writes == [{"daily_limit": 5}, {"daily_limit": 5}, {"daily_limit": 6}]

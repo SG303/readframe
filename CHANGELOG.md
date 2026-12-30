@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Protected galleries now require access for thumbnails and originals. The public TV display receives only the current 1080p copy and dimming setting. Old display links expire on picture changes.
 - Browser writes check the origin. Shared-token clients can still omit it.
+- Failed settings saves keep a visible draft and offer a manual retry. When editing the daily limit, the last confirmed limit stays visible.
 - Expired sessions lock the gallery without interrupting background checks with a login form. Cancelling sign-in keeps drafts in the tab and cancels pending actions. Active sessions renew their cookies.
 
 ## [0.3.0] - 2026-12-29

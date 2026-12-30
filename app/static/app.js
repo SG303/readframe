@@ -394,7 +394,16 @@ const SETTINGS = {
 
 const drafts = new Set();
 
+function updateDraftNotice() {
+  $("draftNotice").hidden = !drafts.size;
+  const message = drafts.has("set-limit")
+    ? `Unsaved changes. Last confirmed daily limit: ${state.settings.daily_limit}.`
+    : "Unsaved changes.";
+  if ($("draftMessage").textContent !== message) $("draftMessage").textContent = message;
+}
+
 function renderSettings() {
+  if (!$("draftNotice").hidden) updateDraftNotice();
   for (const [id, [, read]] of Object.entries(SETTINGS)) {
     if (drafts.has(id)) continue;
     const el = $(id);
@@ -540,7 +549,7 @@ document.addEventListener("input", ({ target }) => {
   if (SETTINGS[target.id]) drafts.add(target.id);
 });
 
-function saveSettings(ids, button) {
+function saveSettings(ids) {
   const changes = {};
   for (const id of ids) {
     const el = $(id);
@@ -553,20 +562,26 @@ function saveSettings(ids, button) {
     }
     changes[key] = write(raw);
   }
-  act(button, async () => {
-    const next = await api("/api/settings", "PATCH", changes);
+  act($("saveDraft"), async () => {
+    let next;
+    try {
+      next = await api("/api/settings", "PATCH", changes);
+    } catch (error) {
+      updateDraftNotice();
+      throw error;
+    }
     for (const id of ids) {
       const el = $(id);
       const [key, , write] = SETTINGS[id];
       if (write(el.type === "checkbox" ? el.checked : el.value) === changes[key]) drafts.delete(id);
     }
-    $("draftNotice").hidden = !drafts.size;
+    updateDraftNotice();
     apply(next);
     toast("Saved");
   });
 }
 
-$("saveDraft").onclick = () => saveSettings([...drafts], $("saveDraft"));
+$("saveDraft").onclick = () => saveSettings([...drafts]);
 
 document.addEventListener("change", (event) => {
   const el = event.target;
@@ -576,7 +591,7 @@ document.addEventListener("change", (event) => {
   } else if (el.id === "paintEnabled") {
     act(null, () => patchBook(paintBookId, { enabled: el.checked }));
   } else if (SETTINGS[el.id] && $("draftNotice").hidden) {
-    saveSettings([el.id], null);
+    saveSettings([el.id]);
   }
 });
 
@@ -746,7 +761,7 @@ $("accessSheet").onclose = () => {
   if (accepted && $("locked").open) {
     $("locked").close();
     document.body.classList.remove("locked");
-    $("draftNotice").hidden = !drafts.size;
+    updateDraftNotice();
     schedulePoll();
   }
   finishAccess(accepted);
