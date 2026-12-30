@@ -560,3 +560,26 @@ def test_failed_limit_save_keeps_visible_draft_until_explicit_retry(server, open
     expect(page.locator("#connections")).to_contain_text("0 of 6")
     expect(notice).to_be_hidden()
     assert writes == [{"daily_limit": 5}, {"daily_limit": 5}, {"daily_limit": 6}]
+
+
+def test_settings_wait_for_initial_state_before_accepting_changes(server, open_page):
+    page = open_page("/#settings")
+    expect(page.locator("#set-dim")).to_be_checked()
+    early_clicks = []
+
+    def delay_state(route):
+        # Try the switch while the first settings response is still pending.
+        switch = page.locator("#set-dim")
+        switch.evaluate("el => el.click()")
+        early_clicks.append(switch.is_checked())
+        route.continue_()
+
+    page.route("**/api/state", delay_state, times=1)
+    page.reload()
+    expect(page.locator("#set-limit")).to_have_value("15")
+    assert early_clicks == [False]
+    switch = page.get_by_role("switch", name="Dim the browser display")
+    expect(switch).to_be_checked()
+    switch.click()
+    expect(page.get_by_role("status")).to_have_text("Saved")
+    assert not server.db.get_settings()["night_dim_enabled"]

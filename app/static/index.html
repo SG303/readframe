@@ -68,11 +68,11 @@
         </div>
         <h2>Painting</h2>
         <div class="rows">
-          <label class="row"><span>Wait between pictures</span><span class="num"><input type="number" inputmode="numeric" min="1" max="240" id="set-interval" /> min</span></label>
-          <label class="row"><span>Read at least this much first</span><span class="num"><input type="number" inputmode="decimal" min="0.1" max="25" step="any" id="set-delta" /> %</span></label>
-          <label class="row"><span>Pictures per day</span><span class="num"><input type="number" inputmode="numeric" min="1" max="200" id="set-limit" /></span></label>
+          <label class="row"><span>Wait between pictures</span><span class="num"><input type="number" inputmode="numeric" min="1" max="240" id="set-interval" disabled /> min</span></label>
+          <label class="row"><span>Read at least this much first</span><span class="num"><input type="number" inputmode="decimal" min="0.1" max="25" step="any" id="set-delta" disabled /> %</span></label>
+          <label class="row"><span>Pictures per day</span><span class="num"><input type="number" inputmode="numeric" min="1" max="200" id="set-limit" disabled /></span></label>
           <label class="row"><span>Picture size</span>
-            <select id="set-size">
+            <select id="set-size" disabled>
               <option value="1K">1K, lowest cost</option>
               <option value="2K">2K, recommended</option>
               <option value="4K">4K, highest cost</option>
@@ -81,8 +81,8 @@
         </div>
         <h2>Display</h2>
         <div class="rows">
-          <label class="row"><span>Stop and restore my art after no reading for</span><span class="num"><input type="number" inputmode="numeric" min="5" max="240" id="set-idle" /> min</span></label>
-          <label class="row"><span>Dim the browser display from 21:00 to 07:00</span><input type="checkbox" role="switch" class="switch" id="set-dim" /></label>
+          <label class="row"><span>Stop and restore my art after no reading for</span><span class="num"><input type="number" inputmode="numeric" min="5" max="240" id="set-idle" disabled /> min</span></label>
+          <label class="row"><span>Dim the browser display from 21:00 to 07:00</span><input type="checkbox" role="switch" class="switch" id="set-dim" disabled /></label>
           <a class="row" href="/tv" target="_blank" rel="noopener"><span>Open the browser display</span><svg><use href="#i-tv" /></svg></a>
         </div>
         <h2>Account</h2>

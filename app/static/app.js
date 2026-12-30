@@ -409,6 +409,7 @@ function renderSettings() {
     const el = $(id);
     if (el.type === "checkbox") el.checked = read(state.settings);
     else if (el !== document.activeElement) el.value = read(state.settings);
+    el.disabled = false;
   }
   const s = state.status;
   const [, display] = displayInfo();
