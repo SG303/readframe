@@ -56,6 +56,17 @@ VERSION = tomllib.loads((STATIC_DIR.parents[1] / "pyproject.toml").read_text())[
 REVALIDATE = {"Cache-Control": "no-cache"}
 
 
+def page_language(request: Request) -> str:
+    choice = request.cookies.get("readframe_lang")
+    if choice in {"de", "en"}:
+        return choice
+    for item in request.headers.get("accept-language", "").split(","):
+        language = item.split(";")[0].strip().lower().split("-")[0]
+        if language in {"de", "en"}:
+            return language
+    return "de"
+
+
 class RevalidatedStaticFiles(StaticFiles):
     def file_response(self, *args: Any, **kwargs: Any) -> Response:
         response = super().file_response(*args, **kwargs)
@@ -270,35 +281,53 @@ def create_app(
         return response
 
     @app.get("/", response_class=HTMLResponse, openapi_extra={"x-access": "open"})
-    async def index_page() -> HTMLResponse:
+    async def index_page(request: Request) -> HTMLResponse:
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
         return HTMLResponse(
-            (STATIC_DIR / "index.html").read_text(encoding="utf-8"), headers=REVALIDATE
+            html.replace('lang="en"', f'lang="{page_language(request)}"', 1), headers=REVALIDATE
         )
 
     @app.get("/manifest.webmanifest", openapi_extra={"x-access": "open"})
-    async def web_manifest() -> FileResponse:
-        return FileResponse(
-            STATIC_DIR / "manifest.webmanifest",
-            media_type="application/manifest+json",
-            headers=REVALIDATE,
-        )
+    async def web_manifest(request: Request) -> JSONResponse:
+        manifest = json.loads((STATIC_DIR / "manifest.webmanifest").read_text(encoding="utf-8"))
+        manifest["lang"] = page_language(request)
+        if manifest["lang"] == "de":
+            manifest["description"] = "Bilder aus deinem aktuellen Buch auf Samsung The Frame."
+            manifest["shortcuts"][0]["name"] = "Malen starten"
+            manifest["shortcuts"][1]["name"] = "Malen stoppen"
+        return JSONResponse(manifest, media_type="application/manifest+json", headers=REVALIDATE)
 
     # Served from the root because a service worker only controls pages below its own path.
     @app.get("/sw.js", openapi_extra={"x-access": "open"})
     async def service_worker() -> FileResponse:
         return FileResponse(STATIC_DIR / "sw.js", media_type="text/javascript", headers=REVALIDATE)
 
-    # The v3 worker matches by pathname, ignoring query strings. A distinct
-    # path keeps its cached script out of the new HTML during an upgrade.
+    # Old workers match by pathname even when a query string changes.
+    @app.get("/static/app.js", openapi_extra={"x-access": "open"})
     @app.get("/static/app-v4.js", openapi_extra={"x-access": "open"})
+    async def upgrade_script() -> FileResponse:
+        return FileResponse(
+            STATIC_DIR / "upgrade.js", media_type="text/javascript", headers=REVALIDATE
+        )
+
+    @app.get("/static/app-v5.js", openapi_extra={"x-access": "open"})
     async def app_script() -> FileResponse:
         return FileResponse(STATIC_DIR / "app.js", media_type="text/javascript", headers=REVALIDATE)
 
     app.mount("/static", RevalidatedStaticFiles(directory=STATIC_DIR), name="static")
 
     @app.get("/tv", response_class=HTMLResponse, openapi_extra={"x-access": "open"})
-    async def tv_page() -> HTMLResponse:
-        return HTMLResponse((STATIC_DIR / "tv.html").read_text(encoding="utf-8"))
+    async def tv_page(request: Request) -> HTMLResponse:
+        html = (STATIC_DIR / "tv.html").read_text(encoding="utf-8")
+        if page_language(request) == "de":
+            html = html.replace('lang="en"', 'lang="de"').replace(
+                "ReadFrame Ready", "ReadFrame bereit"
+            )
+            html = html.replace(
+                "Double-click or press Enter for fullscreen",
+                "Vollbild mit Doppelklick oder Eingabetaste",
+            )
+        return HTMLResponse(html, headers=REVALIDATE)
 
     @app.get("/api/health", openapi_extra={"x-access": "open"})
     def health() -> dict[str, str]:
@@ -375,6 +404,15 @@ def create_app(
             raise HTTPException(
                 status_code=502, detail=client_message(exc, "Readwise sync")
             ) from exc
+
+    @app.post(
+        "/api/frame/check",
+        dependencies=[Depends(require_access)],
+        openapi_extra={"x-access": "write"},
+    )
+    async def check_frame() -> dict[str, Any]:
+        await svc.refresh_frame_status()
+        return svc.get_state()
 
     @app.post(
         "/api/frame/session/end",

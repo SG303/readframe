@@ -1,0 +1,188 @@
+/*
+ * SG303 design tokens (sgstack/baseline/templates/tokens.css).
+ *
+ * One family, two shapes: "everyday" (life-hub, batzen) is the default, "tool"
+ * (like netdeck, compact on a PC) is set with data-shape="tool" on <html>. Copy
+ * this file to the app as `tokens.css`, import it before all other styles,
+ * choose the shape and set --accent. How to use the values: sgstack/baseline/app-standard.md.
+ *
+ * Every colour is light-dark(light, dark). The system decides, unless
+ * data-theme="light" or "dark" on <html> pins one theme. Text colours reach
+ * 4.5:1 on --bg, --surface and --surface-2, --line-strong reaches 3:1 on --bg
+ * and --surface. Check this again when you change a value.
+ *
+ * Font: npm package @fontsource-variable/jetbrains-mono, imported once in the
+ * app entry with `import '@fontsource-variable/jetbrains-mono'`.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* The one colour to choose per app. Tested pairs, in use:
+   *   olive   light-dark(#56652a, #99a75a)  life-hub
+   *   blue    light-dark(#3a5bd0, #8aa3f8)  netdeck
+   *   fir     light-dark(#1e5a46, #6cc4a0)  batzen
+   *   green   light-dark(#1a7040, #45ba76)  fitness-dash
+   *   indigo  light-dark(#5048e5, #a3a5f9)  scio
+   * free for new apps:
+   *   petrol  light-dark(#0f6275, #5fb9cf)
+   *   plum    light-dark(#8a3b74, #d98cc0)
+   *   slate   light-dark(#46566b, #a3b4ca)
+   * Red and ochre are taken by --critical and --warn. */
+  --accent: light-dark(#46566b, #a3b4ca);
+  --accent-on: light-dark(#ffffff, #191a18);
+  --accent-wash: color-mix(in srgb, var(--accent) 9%, transparent);
+
+  /* Graphite neutrals */
+  --bg: light-dark(#f0f0ed, #191a18);
+  --surface: light-dark(#fbfbf9, #222321);
+  --surface-2: light-dark(#e4e4df, #2e302c);
+  --ink: light-dark(#1d1e1c, #f1f1ec);
+  --soft: light-dark(#5d5f59, #a0a19a);
+  --line: light-dark(rgb(0 0 0 / 0.12), rgb(255 255 255 / 0.1));
+  --line-strong: light-dark(#85877f, #74766e);
+
+  /* The main button: near-black on light, near-white on dark */
+  --fill: light-dark(#1d1e1c, #f1f1ec);
+  --fill-on: light-dark(#ffffff, #191a18);
+
+  /* States: always together with a word or a shape, never colour alone */
+  --warn: light-dark(#8a4a12, #e2b067);
+  --critical: light-dark(#ad2f2a, #f0857f);
+  --good: light-dark(#1a7040, #5fc27f);
+
+  /* Chart series: use them in this order. Neighbours stay apart with red-green
+   * colour blindness in both themes; blue-yellow is weaker, so always add labels. */
+  --chart-1: light-dark(#3a64b5, #5b86d6);
+  --chart-2: light-dark(#c8507a, #d06a92);
+  --chart-3: light-dark(#b27a0c, #b8832a);
+  --chart-4: light-dark(#13917a, #2fa58c);
+  --chart-5: light-dark(#7a5ccb, #9580e0);
+  --chart-6: light-dark(#6e8a1e, #86a23a);
+  --chart-7: light-dark(#2f8db8, #3c93bc);
+  --chart-8: light-dark(#d8692f, #d06f3a);
+
+  /* Type */
+  --font: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', Menlo, Consolas, monospace;
+  --tracking-heading: -0.045em;
+  --text-xs: 0.6875rem;
+  --text-s: 0.8125rem;
+  --text-m: 0.9688rem;
+  --text-l: 1.0625rem;
+  --text-h2: 1.25rem;
+  --text-h1: 2.3125rem;
+  --text-figure: 3.5rem; /* the one big number of a start page; larger in calm apps */
+  --leading: 1.45;
+
+  /* Longer text: slightly smaller and tighter, with more room between lines */
+  --text-read: 0.9375rem;
+  --tracking-read: -0.03em;
+  --leading-read: 1.6;
+  --measure: 65ch;
+
+  /* Space and shape */
+  --gutter: 1.25rem;
+  --control: 2.75rem;
+  --row: 3.25rem;
+  --radius-s: 8px;
+  --radius-m: 10px;
+  --radius-l: 20px;
+  --shadow: 0 8px 22px light-dark(rgb(40 42 36 / 0.16), rgb(0 0 0 / 0.35));
+}
+
+/* Tools are compact on wide screens. On a phone both shapes are the same size. */
+@media (min-width: 900px) {
+  :root[data-shape='tool'] {
+    --text-s: 0.75rem;
+    --text-m: 0.8125rem;
+    --text-l: 0.875rem;
+    --text-h2: 0.8125rem;
+    --text-h1: 0.875rem;
+    --tracking-heading: -0.01em;
+    --control: 2rem;
+    --row: 2.25rem;
+    --radius-s: 6px;
+    --radius-m: 6px;
+    --radius-l: 8px;
+  }
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+/* Base rules every app needs. Components belong to the app. */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 400 var(--text-m) / var(--leading) var(--font);
+  font-variant-ligatures: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3 {
+  margin: 0;
+  font-weight: 600;
+  letter-spacing: var(--tracking-heading);
+  line-height: 1.2;
+}
+
+h1 {
+  font-size: var(--text-h1);
+}
+
+h2 {
+  font-size: var(--text-h2);
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+/* Browsers on phones zoom into fields with smaller text. */
+@media (max-width: 899px) {
+  input,
+  select,
+  textarea {
+    font-size: 1rem;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

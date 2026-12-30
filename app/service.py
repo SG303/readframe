@@ -177,6 +177,7 @@ class ReadFrameService:
         self,
         image_path: Path,
         *,
+        image_id: str,
         require_art_mode: bool = True,
     ) -> bool:
         if not self.frame.configured:
@@ -207,6 +208,7 @@ class ReadFrameService:
 
         self.db.save_frame_session(
             active=True,
+            image_id=image_id,
             previous_content_id=prev_id,
             previous_category_id=prev_cat,
             uploaded_content_ids=uploaded_ids,
@@ -220,18 +222,17 @@ class ReadFrameService:
         if not session["active"]:
             return session
 
-        if self.frame.configured:
-            status = await self.refresh_frame_status()
-            if status.reachable and status.art_mode_on:
-                await self.frame.restore_and_cleanup(
-                    previous_content_id=session["previous_content_id"],
-                    previous_category_id=session["previous_category_id"] or None,
-                    temporary_content_ids=session["uploaded_content_ids"],
-                )
-            elif status.reachable:
-                logger.info(
-                    "Frame is reachable but currently out of Art Mode; ending session without interrupting TV."
-                )
+        # Preserve the restore target and upload list until Art Mode is available.
+        if not self.frame.configured:
+            return session
+        status = await self.refresh_frame_status()
+        if not (status.reachable and status.art_mode_on):
+            return session
+        await self.frame.restore_and_cleanup(
+            previous_content_id=session["previous_content_id"],
+            previous_category_id=session["previous_category_id"] or None,
+            temporary_content_ids=session["uploaded_content_ids"],
+        )
 
         return self.db.save_frame_session(
             active=False,
@@ -421,7 +422,7 @@ class ReadFrameService:
                     self.broadcast_current_tv()
                     if push_to_frame and self.frame.configured:
                         try:
-                            await self._push_image_to_frame(out_path, require_art_mode=True)
+                            await self._push_image_to_frame(out_path, image_id=image_id)
                         except Exception as exc:
                             logger.warning("Samsung Frame Art Mode push failed: %s", exc)
                             self.last_error = client_message(exc, "Frame Art Mode push")
@@ -445,12 +446,13 @@ class ReadFrameService:
         img = self.db.get_image(image_id)
         if not img:
             raise NotFoundError(f"Image not found: {image_id}")
+        path = self.config.images_dir / img["file_name"]
+        if not path.is_file():
+            raise NotFoundError("Image not found")
         self.db.update_settings({"active_image_id": image_id})
         self.broadcast_current_tv()
         if self.frame.configured:
-            path = self.config.images_dir / img["file_name"]
-            if path.exists():
-                await self._push_image_to_frame(path, require_art_mode=True)
+            await self._push_image_to_frame(path, image_id=image_id)
         return self.get_tv_payload()
 
     def set_image_favorite(self, image_id: str, favorite: bool) -> dict[str, Any]:
@@ -512,8 +514,9 @@ class ReadFrameService:
             )
         ):
             try:
-                await self.end_frame_session()
-                logger.info("Auto-restored pre-session Samsung Frame artwork after inactivity.")
+                remaining = await self.end_frame_session()
+                if not remaining["active"]:
+                    logger.info("Auto-restored pre-session Samsung Frame artwork after inactivity.")
             except Exception as exc:
                 logger.warning("Failed to auto-restore Frame session: %s", exc)
 

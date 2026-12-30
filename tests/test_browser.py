@@ -148,13 +148,17 @@ def server(tmp_path: Path, request):
     # The poller stays off, so nothing happens that a test did not ask for.
     app = create_app(config=cfg, service=service, start_poller=False)
 
-    @app.get("/v3.js")
-    def old_worker(fail: str):
-        # v3 used the same network-first worker. Fail one fetch inside the
-        # worker, where Playwright page routing cannot intercept it.
-        assert fail in {"/", "/static/app.js"}
-        worker = (STATIC_DIR / "sw.js").read_text().replace("shell-v4", "shell-v3")
-        worker = worker.replace("/static/app-v4.js", "/static/app.js")
+    @app.get("/old.js")
+    def old_worker(fail: str, version: int):
+        # Both old workers matched by pathname. Simulate a failed fetch inside the
+        # worker, where page routing cannot intercept it.
+        assert version in (3, 4)
+        assert fail in {"/", "/static/app.js", "/static/app-v4.js"}
+        script = "/static/app.js" if version == 3 else "/static/app-v4.js"
+        worker = (STATIC_DIR / "sw.js").read_text().replace("shell-v5", f"shell-v{version}")
+        worker = re.sub(
+            r"const SHELL = .*?;", f'const SHELL = ["/", "{script}"];', worker, flags=re.S
+        )
         worker = worker.replace(
             "fetch(request).then", f"(path === {fail!r} ? Promise.reject() : fetch(request)).then"
         )
@@ -250,10 +254,18 @@ def test_start_view_shows_the_gallery_and_the_current_picture(server, open_page)
         "naturalWidth", 1920
     )
     expect(page.locator("#grid button")).to_have_count(3)
+    page.get_by_role("link", name="Pictures", exact=True).click()
     expect(picture(page, "Storm Lantern, The Salt Lighthouse, on display")).to_be_visible()
     expect(picture(page, "Harbour at Dawn").locator("img")).to_have_js_property("naturalWidth", 640)
 
     picture(page, "Spiral Stairs").click()
+    expect(page.locator("#moreTitle")).to_have_text("Spiral Stairs")
+    page.go_back()
+    expect(page.locator("#moreSheet")).to_be_hidden()
+    page.go_forward()
+    expect(page.locator("#moreSheet")).to_be_visible()
+    assert server.db.get_settings()["active_image_id"] == "pic-storm"
+    page.locator("#detailHistory").click()
     expect(player(page).get_by_role("heading", name="Spiral Stairs")).to_be_visible()
     player(page).get_by_role("button", name="Previous picture").click()
     expect(player(page).get_by_role("heading", name="Harbour at Dawn")).to_be_visible()
@@ -266,16 +278,17 @@ def test_phone_opens_a_picture_and_keeps_a_favourite(open_page):
     page = open_page("/", **PHONE)
 
     expect(player(page).get_by_role("heading", name="Storm Lantern")).to_be_visible()
-    player(page).get_by_role("link", name="Close").tap()
-    for tab in ("Books", "Settings", "Pictures"):
+    page.get_by_role("link", name="Pictures", exact=True).tap()
+    for tab in ("Books", "More", "Pictures"):
         page.get_by_role("link", name=tab, exact=True).tap()
         expect(page.get_by_role("heading", name=tab, exact=True)).to_be_visible()
-        if tab == "Settings":
-            expect(page.locator("#connections")).to_contain_text("Database backup")
-            expect(page.locator("#connections")).to_contain_text("Verified")
+        if tab == "More":
+            expect(page.locator("#page-settings")).to_contain_text("Database backup")
+            expect(page.locator("#backupSummary")).to_contain_text("Verified")
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), tab
 
     picture(page, "Harbour at Dawn").tap()
+    page.locator("#detailHistory").tap()
     expect(player(page).get_by_role("heading", name="Harbour at Dawn")).to_be_in_viewport()
     heart = player(page).get_by_role("button", name="Favourite")
     heart.tap()
@@ -316,7 +329,9 @@ def test_new_picture_is_painted_in_the_chosen_style(server, open_page):
     page.locator("#bookList").get_by_role("button", name="The Paper Observatory").click()
     sheet = page.get_by_role("dialog", name="New picture for The Paper Observatory")
     sheet.get_by_role("radio", name="Watercolour").click()
-    sheet.get_by_role("button", name="Paint in watercolour").click()
+    expect(sheet.get_by_role("radio", name="Watercolour")).to_have_attribute("aria-checked", "true")
+    assert not server.gemini.calls
+    sheet.get_by_role("button", name="Paint (paid)").dblclick()
 
     expect(player(page).get_by_role("button", name="Painting")).to_be_disabled()
     server.gemini.finish.set()
@@ -340,7 +355,7 @@ def test_failed_painting_shows_a_clear_message_and_can_be_repeated(server, open_
 
     def paint() -> None:
         player(page).get_by_role("button", name="New picture").click()
-        page.get_by_role("button", name="Paint in museum oil").click()
+        page.get_by_role("button", name="Paint (paid)").click()
 
     paint()
     expect(page.get_by_role("status")).to_have_text(message)
@@ -357,7 +372,9 @@ def test_ending_the_reading_session_brings_back_the_own_art(server, open_page):
     server.frame.configured = server.frame.reachable = True
     page = open_page("/")
 
+    page.locator('[data-tab="pictures"]').click()
     picture(page, "Spiral Stairs").click()
+    assert not server.frame.uploaded
     page.get_by_role("button", name="Show on Frame").click()
     expect(page.get_by_role("status")).to_have_text("Shown on your Frame")
     assert server.frame.current_content_id == "MY_RF_001"
@@ -384,6 +401,7 @@ def test_tv_shows_the_current_picture_and_follows_a_change(server, open_page):
 
     app = open_page("/")
     expect(player(app).get_by_text("Connected")).to_be_visible()
+    app.locator('[data-tab="pictures"]').click()
     picture(app, "Harbour at Dawn").click()
     app.get_by_role("button", name="Show on display").click()
     # Must arrive as a live update: the page's own polling only runs every 30 seconds.
@@ -405,6 +423,7 @@ def test_tv_dims_in_the_evening_unless_switched_off(open_page):
     expect(stage).to_contain_class("night-dim")
 
     app = open_page("/#settings")
+    app.locator("#deviceSummary").click()
     app.get_by_role("switch", name="Dim the browser display").click()
     expect(app.get_by_role("status")).to_have_text("Saved")
     expect(stage).not_to_contain_class("night-dim")
@@ -416,9 +435,10 @@ def test_account_transition_and_expired_settings(server, open_page, device):
     page = open_page("/#settings", **device)
     page.get_by_label("Access token", exact=True).fill("sample")
     page.get_by_role("button", name="Unlock").click()
-    expect(page.locator("#connections")).to_contain_text("Verified")
+    expect(page.locator("#backupSummary")).to_contain_text("Verified")
     page.reload()
-    expect(page.locator("#connections")).to_contain_text("Verified")
+    expect(page.locator("#backupSummary")).to_contain_text("Verified")
+    page.locator("#accountPanel summary").click()
     page.locator("#accountAction").click()
     sheet = page.locator("#accessSheet")
     sheet.get_by_label("Setup code").fill(
@@ -434,6 +454,7 @@ def test_account_transition_and_expired_settings(server, open_page, device):
     sign_in()
     expect(page.locator("#accessNote")).to_contain_text("Signed in as reader")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator("#paintingPanel summary").click()
     limit = page.locator("#set-limit")
     limit.fill("23")
     with server.db._connect() as conn:
@@ -448,7 +469,7 @@ def test_account_transition_and_expired_settings(server, open_page, device):
     page.locator("#bookList").get_by_role("button", name="The Paper Observatory").click()
     with server.db._connect() as conn:
         conn.execute("DELETE FROM sessions")
-    page.get_by_role("button", name="Paint in museum oil").click()
+    page.get_by_role("button", name="Paint (paid)").click()
     expect(sheet).to_be_visible()
     assert server.gemini.calls == []
     sign_in()
@@ -477,6 +498,7 @@ def test_cancel_then_background_expiry_preserves_draft(server, open_page):
             conn.execute("DELETE FROM sessions")
 
     login()
+    page.locator("#paintingPanel summary").click()
     limit = page.locator("#set-limit")
     expect(limit).to_have_value("15")
     limit.fill("27")
@@ -509,10 +531,11 @@ def test_cancel_then_background_expiry_preserves_draft(server, open_page):
     page.goto("/#books")
     page.locator("#bookList").get_by_role("button", name="The Paper Observatory").click()
     expire()
-    page.get_by_role("button", name="Paint in museum oil").click()
+    page.get_by_role("button", name="Paint (paid)").click()
     sheet.locator("#cancelAccess").click()
     resume.click()
     login()
+    page.locator('[data-tab="books"]').click()
     expect(page.locator("#bookList")).to_be_visible()
     assert server.gemini.calls == []
     assert server.displays.client_count == 0
@@ -528,7 +551,7 @@ def test_lost_paint_response_does_not_replay(server, open_page):
 
     page.route("**/generate", lose_response)
     player(page).get_by_role("button", name="New picture").click()
-    page.get_by_role("button", name="Paint in museum oil").click()
+    page.get_by_role("button", name="Paint (paid)").click()
     expect(page.locator("#grid button")).to_have_count(4)
     page.clock.fast_forward(12000)
     assert len(server.gemini.image_calls) == 1
@@ -537,6 +560,7 @@ def test_lost_paint_response_does_not_replay(server, open_page):
 @pytest.mark.parametrize("failure", ["network", "500"])
 def test_failed_limit_save_keeps_visible_draft_until_explicit_retry(server, open_page, failure):
     page = open_page("/#settings", **PHONE)
+    page.locator("#paintingPanel summary").click()
     limit = page.locator("#set-limit")
     notice = page.locator("#draftNotice")
     expect(limit).to_have_value("15")
@@ -592,6 +616,7 @@ def test_settings_wait_for_initial_state_before_accepting_changes(server, open_p
     page.reload()
     expect(page.locator("#set-limit")).to_have_value("15")
     assert early_clicks == [False]
+    page.locator("#deviceSummary").click()
     switch = page.get_by_role("switch", name="Dim the browser display")
     expect(switch).to_be_checked()
     switch.click()
@@ -599,40 +624,29 @@ def test_settings_wait_for_initial_state_before_accepting_changes(server, open_p
     assert not server.db.get_settings()["night_dim_enabled"]
 
 
-def install_v3(page, fail):
-    # Reconstruct the relevant 0.4.0 differences without a checkout of
-    # the previous release: no startup fallback, key controls or launch guard.
-    html = (STATIC_DIR / "index.html").read_text().replace("/static/app-v4.js", "/static/app.js")
-    html = html.replace('id="browse" hidden', 'id="browse"').replace(
-        'id="player" hidden', 'id="player"'
+def install_old(page, fail, version=3):
+    # Recreate the previous script address and incompatible DOM. Running the
+    # cached script with new markup would trigger an unguarded write in v3.
+    path = "/static/app.js" if version == 3 else "/static/app-v4.js"
+    html = f'<div id="mini"></div><script src="{path}"></script>'
+    script = (
+        'fetch("/api/settings", {method:"PATCH"});' if version == 3 else 'throw Error("old script")'
     )
-    html = re.sub(r'<div [^>]*id="startup".*?</div>', "", html, flags=re.S)
-    html = re.sub(r'<button [^>]*id="manageKeys".*?</button>', "", html)
-    html = re.sub(r'<dialog [^>]*id="keySheet".*?</dialog>', "", html, flags=re.S)
-    script = (STATIC_DIR / "app.js").read_text()
-    script = script.replace("if (document.prerendering || document.hidden) return;", "")
-    script = re.sub(
-        r"async function keyAction.*?function accessFields",
-        "function accessFields",
-        script,
-        flags=re.S,
-    )
-    script = re.sub(r".*manageKeys.*|.*keySheet.*", "", script)
     page.evaluate(
-        """async ([fail, html, script]) => {
+        """async ([fail, version, path, html, script]) => {
         const sw = navigator.serviceWorker;
-        await sw.register("/v3.js?fail=" + fail);
+        await sw.register("/old.js?version=" + version + "&fail=" + fail);
         await sw.ready;
         if (!sw.controller) await new Promise(resolve => sw.addEventListener("controllerchange", resolve, {once:true}));
-        const cache = await caches.open("readframe-shell-v3");
+        const cache = await caches.open("readframe-shell-v" + version);
         await cache.put("/", new Response(html, {headers: {"Content-Type": "text/html; charset=utf-8"}}));
-        await cache.put("/static/app.js", new Response(script, {headers: {"Content-Type": "text/javascript"}}));
+        await cache.put(path, new Response(script, {headers: {"Content-Type": "text/javascript"}}));
     }""",
-        [fail, html, script],
+        [fail, version, path, html, script],
     )
 
 
-def check_v4(page):
+def check_v5(page):
     assert (
         page.evaluate("""async () => {
         const sw = navigator.serviceWorker;
@@ -645,22 +659,24 @@ def check_v4(page):
     }""")
         == "activated"
     )
-    assert page.evaluate("caches.keys()") == ["readframe-shell-v4"]
+    assert page.evaluate("caches.keys()") == ["readframe-shell-v5"]
 
 
-@pytest.mark.parametrize("fail", ["/", "/static/app.js"])
-def test_installed_pwa_upgrade(server, open_page, fail):
+@pytest.mark.parametrize(
+    "version,fail", [(3, "/"), (3, "/static/app.js"), (4, "/"), (4, "/static/app-v4.js")]
+)
+def test_installed_pwa_upgrade(server, open_page, version, fail):
     page = open_page("/api/health", service_workers="allow")
-    install_v3(page, fail)
+    install_old(page, fail, version)
     page.add_init_script(
         "Object.defineProperty(document, 'prerendering', {value:true, configurable:true})"
     )
     writes = []
     page.on("request", lambda req: writes.append(req.url) if req.method == "PATCH" else None)
     page.goto("/?painting=start")
-    expect(page.locator("#manageKeys")).to_have_count(0 if fail == "/" else 1)
-    expect(page.locator("#connections")).to_contain_text("Verified")
-    check_v4(page)
+    expect(page.locator("#manageKeys")).to_have_count(1)
+    expect(page.locator("#backupSummary")).to_contain_text("Verified")
+    check_v5(page)
     assert not writes
     page.evaluate("""() => {
         Object.defineProperty(document, 'prerendering', {value:false});
@@ -677,8 +693,8 @@ def test_installed_pwa_upgrade(server, open_page, fail):
 
 def test_interrupted_pwa_upgrade_can_retry_without_script(server, open_page):
     page = open_page("/api/health", service_workers="allow")
-    install_v3(page, "/static/app.js")
-    page.route("**/static/app-v4.js", lambda route: route.abort())
+    install_old(page, "/static/app.js")
+    page.route("**/static/app-v5.js", lambda route: route.abort())
     scripts = []
     page.on(
         "request", lambda req: scripts.append(req.url) if req.resource_type == "script" else None
@@ -694,13 +710,20 @@ def test_interrupted_pwa_upgrade_can_retry_without_script(server, open_page):
     expect(page.locator("#player")).to_be_hidden()
     page.goto("/?painting=start")
     expect(retry).to_be_visible()
-    assert scripts and all(url.endswith("/static/app-v4.js") for url in scripts)
-    page.unroute("**/static/app-v4.js")
+    assert (
+        scripts
+        and all(
+            url.endswith(("/static/app-v5.js", "/static/preferences.js", "/static/de.js"))
+            for url in scripts
+        )
+        and any(url.endswith("/static/app-v5.js") for url in scripts)
+    )
+    page.unroute("**/static/app-v5.js")
     page.context.set_offline(False)
     retry.click()
-    expect(page.locator("#connections")).to_contain_text("Verified")
+    expect(page.locator("#backupSummary")).to_contain_text("Verified")
     expect(retry).to_have_count(0)
-    check_v4(page)
+    check_v5(page)
     assert server.db.get_settings()["paused"]
     assert not server.gemini.calls
 
@@ -708,15 +731,16 @@ def test_interrupted_pwa_upgrade_can_retry_without_script(server, open_page):
 @pytest.mark.parametrize("server", ["sample"], indirect=True)
 def test_shortcuts_wait_for_activation_and_sign_in(server, open_page):
     page = open_page("/api/health", service_workers="allow")
-    install_v3(page, "/")
+    install_old(page, "/")
     page.goto("/#settings")
-    expect(page.locator("#manageKeys")).to_have_count(0)
-    check_v4(page)
+    expect(page.locator("#manageKeys")).to_have_count(1)
+    check_v5(page)
     page.get_by_label("Access token", exact=True).fill("sample")
     page.locator("#accessSubmit").click()
-    expect(page.locator("#connections")).to_contain_text("Verified")
+    expect(page.locator("#backupSummary")).to_contain_text("Verified")
     page.reload()
-    expect(page.locator("#connections")).to_contain_text("Verified")
+    expect(page.locator("#backupSummary")).to_contain_text("Verified")
+    page.locator("#accountPanel summary").click()
     page.locator("#accountAction").click()
     page.locator("#setupCode").fill((server.db.db_path.parent / "setup-code").read_text().strip())
     page.locator("#username").fill("reader")
@@ -737,7 +761,7 @@ def test_shortcuts_wait_for_activation_and_sign_in(server, open_page):
             page.locator("#password").fill("sample password")
             page.locator("#accessSubmit").click()
         expect(page.locator("#accessNote")).to_contain_text("Signed in")
-        expect(page.locator("#connections")).to_contain_text("Verified")
+        expect(page.locator("#backupSummary")).to_contain_text("Verified")
         assert not writes
         page.evaluate("""() => {
             Object.defineProperty(document, 'prerendering', {value:false});
@@ -757,6 +781,7 @@ def test_manage_program_keys(server, open_page, device):
     page = open_page("/#settings", **device)
     manage = page.locator("#manageKeys")
     expect(manage).to_be_hidden()
+    page.locator("#accountPanel summary").click()
     page.locator("#accountAction").click()
     page.locator("#setupCode").fill((server.db.db_path.parent / "setup-code").read_text().strip())
     page.locator("#username").fill("reader")
@@ -781,3 +806,106 @@ def test_manage_program_keys(server, open_page, device):
     expect(page.locator("#keyList")).to_be_empty()
     assert page.request.get("/api/v1/status", headers=bearer).status == 401
     assert not server.gemini.calls and not server.displays.client_count
+
+
+@pytest.mark.parametrize("width", [320, 412, 1440])
+def test_german_navigation_and_device_preferences(server, open_page, width):
+    page = open_page(
+        "/", locale="de-CH", color_scheme="dark", viewport={"width": width, "height": 820}
+    )
+    expect(page.locator("html")).to_have_attribute("lang", "de")
+    expect(page.locator("#sceneTitle")).to_have_text("Storm Lantern")
+    expect(page.locator("#sessionText")).to_contain_text("Automatik aus")
+    for name in ["Anzeige", "Bilder", "Bücher", "Mehr"]:
+        page.get_by_role("link", name=name, exact=True).click()
+        expect(page.get_by_role("link", name=name, exact=True)).to_have_attribute(
+            "aria-current", "page"
+        )
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.locator("#theme").select_option("light")
+    page.locator("#page-settings .language").select_option("en")
+    expect(page.locator("#h-settings")).to_have_text("More")
+    page.reload()
+    expect(page.locator("html")).to_have_attribute("data-theme", "light")
+    expect(page.locator("html")).to_have_attribute("lang", "en")
+    page.locator("#page-settings .language").select_option("")
+    expect(page.locator("#h-settings")).to_have_text("Mehr")
+    page.get_by_role("link", name="Bilder").click()
+    page.locator("#bookFilter").select_option("lighthouse")
+    page.locator("#stars").click()
+    expect(page.locator("#gridEmpty")).to_be_visible()
+    expect(page.locator("#gridEmpty")).to_contain_text("Keine Favoriten")
+    page.locator("#resetFilter").click()
+    picture(page, "Spiral Stairs").click()
+    page.locator("#detailFav").click()
+    expect(page.locator("#detailFav")).to_contain_text("entfernen")
+    assert server.db.get_settings()["active_image_id"] == "pic-storm"
+    assert server.displays.client_count == 0 and not server.gemini.calls
+
+
+@pytest.mark.parametrize("server", ["sample"], indirect=True)
+def test_language_at_unlock_and_daily_limit(server, open_page):
+    page = open_page("/", locale="fr-CH", **PHONE)
+    expect(page.locator("#accessTitle")).to_have_text("Entsperren")
+    page.locator("#tokenInput").fill("wrong")
+    page.locator("#accessSubmit").click()
+    expect(page.locator("#accessError")).to_have_text("Prüfe den Zugangstoken.")
+    page.locator("#accessSheet .language").select_option("en")
+    expect(page.locator("#tokenInput")).to_have_value("wrong")
+    server.db.update_settings({"daily_limit": 1})
+    server.db.record_generation_event(
+        book_id="lighthouse", outcome="generated", model_used="example"
+    )
+    page.locator("#tokenInput").fill("sample")
+    page.locator("#accessSubmit").click()
+    page.locator("#paintLabel").click()
+    expect(page.locator("#paintQuota")).to_have_text("Daily limit reached")
+    expect(page.locator("#paintGo")).to_be_disabled()
+    assert not server.gemini.calls
+
+
+def test_disconnected_frame_keeps_restore_target(server, open_page):
+    server.frame.configured = server.frame.reachable = True
+    page = open_page("/#pictures")
+    picture(page, "Harbour at Dawn").click()
+    page.locator("#detailShow").click()
+    expect(page.locator("#restoreBtn")).to_be_visible()
+    server.frame.reachable = False
+    page.locator("#restoreBtn").click()
+    expect(page.locator("#displayState")).to_have_text("Not reachable")
+    assert server.db.get_frame_session()["previous_content_id"] == "MY_F0018"
+    server.frame.reachable = True
+    page.locator("#reconnect").click()
+    expect(page.locator("#displayState")).to_have_text("Art Mode is on")
+    assert not server.frame.restored and not server.gemini.calls
+    page.locator("#restoreBtn").click()
+    expect(page.locator("#restoreBtn")).to_be_hidden()
+    assert server.frame.current_content_id == "MY_F0018"
+
+
+def test_reconnecting_does_not_confirm_a_failed_frame_push(server, open_page):
+    server.frame.configured = server.frame.reachable = True
+    page = open_page("/#pictures")
+    picture(page, "Harbour at Dawn").click()
+    page.locator("#detailShow").click()
+    expect(page.locator("#restoreBtn")).to_be_visible()
+    server.frame.reachable = False
+    page.locator('[data-tab="pictures"]').click()
+    picture(page, "Spiral Stairs").click()
+    page.locator("#detailShow").click()
+    expect(page.locator("#displayState")).to_have_text("Not reachable")
+    assert server.db.get_settings()["active_image_id"] == "pic-stairs"
+    server.frame.reachable = True
+    page.locator("#reconnect").click()
+    expect(page.locator("#displayState")).to_have_text("Art Mode is on")
+    assert server.frame.current_content_id == "MY_RF_001"
+    expect(page.locator("#showBtn")).to_be_visible()
+    page.locator('[data-tab="pictures"]').click()
+    expect(picture(page, "Harbour at Dawn, The Salt Lighthouse, on display")).to_be_visible()
+    picture(page, "Spiral Stairs").click()
+    page.locator("#detailShow").click()
+    expect(page.get_by_role("status")).to_have_text("Shown on your Frame")
+    expect(page.locator("#sceneTitle")).to_be_visible()
+    expect(page.locator("#sceneTitle")).to_have_text("Spiral Stairs")
+    expect(page.locator("#showBtn")).to_be_hidden()
+    assert server.frame.current_content_id == "MY_RF_002"
