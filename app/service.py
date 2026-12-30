@@ -177,6 +177,7 @@ class ReadFrameService:
         self,
         image_path: Path,
         *,
+        image_id: str,
         require_art_mode: bool = True,
     ) -> bool:
         if not self.frame.configured:
@@ -207,6 +208,7 @@ class ReadFrameService:
 
         self.db.save_frame_session(
             active=True,
+            image_id=image_id,
             previous_content_id=prev_id,
             previous_category_id=prev_cat,
             uploaded_content_ids=uploaded_ids,
@@ -420,7 +422,7 @@ class ReadFrameService:
                     self.broadcast_current_tv()
                     if push_to_frame and self.frame.configured:
                         try:
-                            await self._push_image_to_frame(out_path, require_art_mode=True)
+                            await self._push_image_to_frame(out_path, image_id=image_id)
                         except Exception as exc:
                             logger.warning("Samsung Frame Art Mode push failed: %s", exc)
                             self.last_error = client_message(exc, "Frame Art Mode push")
@@ -450,7 +452,7 @@ class ReadFrameService:
         self.db.update_settings({"active_image_id": image_id})
         self.broadcast_current_tv()
         if self.frame.configured:
-            await self._push_image_to_frame(path, require_art_mode=True)
+            await self._push_image_to_frame(path, image_id=image_id)
         return self.get_tv_payload()
 
     def set_image_favorite(self, image_id: str, favorite: bool) -> dict[str, Any]:

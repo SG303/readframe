@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Only mark an image as displayed on the Frame after a successful upload. A failed transfer can be retried after reconnecting without changing the browser selection.
 - Keep the original artwork and temporary upload references when the Frame is unavailable during restoration. Retry once Art Mode is available.
 
 ## [0.5.0] - 2026-12-30

@@ -881,3 +881,31 @@ def test_disconnected_frame_keeps_restore_target(server, open_page):
     page.locator("#restoreBtn").click()
     expect(page.locator("#restoreBtn")).to_be_hidden()
     assert server.frame.current_content_id == "MY_F0018"
+
+
+def test_reconnecting_does_not_confirm_a_failed_frame_push(server, open_page):
+    server.frame.configured = server.frame.reachable = True
+    page = open_page("/#pictures")
+    picture(page, "Harbour at Dawn").click()
+    page.locator("#detailShow").click()
+    expect(page.locator("#restoreBtn")).to_be_visible()
+    server.frame.reachable = False
+    page.locator('[data-tab="pictures"]').click()
+    picture(page, "Spiral Stairs").click()
+    page.locator("#detailShow").click()
+    expect(page.locator("#displayState")).to_have_text("Not reachable")
+    assert server.db.get_settings()["active_image_id"] == "pic-stairs"
+    server.frame.reachable = True
+    page.locator("#reconnect").click()
+    expect(page.locator("#displayState")).to_have_text("Art Mode is on")
+    assert server.frame.current_content_id == "MY_RF_001"
+    expect(page.locator("#showBtn")).to_be_visible()
+    page.locator('[data-tab="pictures"]').click()
+    expect(picture(page, "Harbour at Dawn, The Salt Lighthouse, on display")).to_be_visible()
+    picture(page, "Spiral Stairs").click()
+    page.locator("#detailShow").click()
+    expect(page.get_by_role("status")).to_have_text("Shown on your Frame")
+    expect(page.locator("#sceneTitle")).to_be_visible()
+    expect(page.locator("#sceneTitle")).to_have_text("Spiral Stairs")
+    expect(page.locator("#showBtn")).to_be_hidden()
+    assert server.frame.current_content_id == "MY_RF_002"

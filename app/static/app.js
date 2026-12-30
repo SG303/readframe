@@ -216,9 +216,10 @@ const bookImages = (id) =>
     .sort((a, b) => a.progress - b.progress || a.created_at.localeCompare(b.created_at));
 
 function isDisplayed(image) {
-  if (!image || image.id !== state.settings.active_image_id) return false;
-  if (!state.status.frame_configured) return true;
-  return state.frame_session.active && state.status.frame_reachable && state.status.frame_art_mode_on;
+  if (!image) return false;
+  if (!state.status.frame_configured) return image.id === state.settings.active_image_id;
+  return image.id === state.settings.frame_image_id && state.frame_session.active
+    && state.status.frame_reachable && state.status.frame_art_mode_on;
 }
 
 function displayInfo() {
@@ -707,7 +708,7 @@ function show(button, image) {
     if (!s.frame_configured) toast(t(s.tv_clients_connected ? "Shown on the browser display" : "Selected. No browser display connected."));
     else if (!s.frame_reachable) toast(t("The Frame isn’t reachable, so the picture wasn’t sent"));
     else if (!s.frame_art_mode_on) toast(t("Switch the Frame to Art Mode, then show the picture again"));
-    else if (state.frame_session.active) toast(t("Shown on your Frame"));
+    else if (isDisplayed(image)) toast(t("Shown on your Frame"));
   });
 }
 
@@ -787,7 +788,7 @@ $("deleteBtn").addEventListener("click", () => {
   $("moreSheet").close();
   act($("deleteBtn"), async () => {
     const { id } = $("deleteBtn").dataset;
-    const onFrame = state.frame_session.active && id === state.settings.active_image_id;
+    const onFrame = state.frame_session.active && id === state.settings.frame_image_id;
     const next = await api(`/api/images/${encodeURIComponent(id)}`, "DELETE");
     viewId = null;
     apply(next);

@@ -384,6 +384,7 @@ def test_end_to_end_frame_session_restore_quota_and_auth(tmp_path: Path):
         ended = client.post("/api/frame/session/end", headers=auth)
         assert ended.status_code == 200
         assert ended.json()["frame_session"]["active"] is False
+        assert ended.json()["settings"]["frame_image_id"] is None
         assert fake_frame.current_content_id == "MY_F0018"
         assert fake_frame.restored == [("MY_F0018", "MY-C0002", ["MY_RF_001"])]
 
@@ -462,6 +463,7 @@ async def test_painting_only_runs_when_started_and_stops_without_reading(tmp_pat
     assert await svc.run_poll_cycle(now=start) == "paused"
     db.update_settings({"paused": False})
     assert await svc.run_poll_cycle(now=start) == "generated:dune-1"
+    assert db.get_settings()["frame_image_id"] == db.list_images()[0]["id"]
 
     # The timeout counts from the last page turn, not from the last picture.
     db.save_frame_session(
@@ -675,11 +677,15 @@ def test_unexpected_generate_error_stays_in_the_server_log(
 
 def test_failed_frame_push_is_not_exposed_by_a_successful_generate(tmp_path: Path, caplog):
     client, svc = _make_error_client(tmp_path)
+    first = client.post("/api/books/dune-1/generate", json={}).json()["image"]
     svc.frame.upload_and_display = _raiser(OSError(INTERNAL_TEXT))
 
     res = client.post("/api/books/dune-1/generate", json={})
     assert res.status_code == 200
     assert INTERNAL_TEXT not in res.text
+    settings = res.json()["state"]["settings"]
+    assert settings["active_image_id"] == res.json()["image"]["id"] != first["id"]
+    assert settings["frame_image_id"] == first["id"]
     assert res.json()["state"]["status"]["last_error"] == (
         "Frame Art Mode push failed. See the server log for details."
     )

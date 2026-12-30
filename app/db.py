@@ -55,6 +55,7 @@ class Database:
             "image_size": raw.get("image_size", "2K"),
             "night_dim_enabled": raw.get("night_dim_enabled", "1") == "1",
             "active_image_id": raw.get("active_image_id", "") or None,
+            "frame_image_id": raw.get("frame_image_id") or None,
             "saved_motion_timer": raw.get("saved_motion_timer", ""),
         }
 
@@ -378,6 +379,7 @@ class Database:
         previous_category_id: str,
         uploaded_content_ids: list[str],
         last_activity_at: str,
+        image_id: str = "",
     ) -> dict[str, Any]:
         import json
 
@@ -399,6 +401,12 @@ class Database:
                     json.dumps(uploaded_content_ids),
                     last_activity_at,
                 ),
+            )
+            # Commit the confirmed upload with its session, independently of /tv.
+            conn.execute(
+                "INSERT INTO settings (key, value) VALUES ('frame_image_id', ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (image_id if active else "",),
             )
         return self.get_frame_session()
 
