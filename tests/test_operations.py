@@ -60,7 +60,7 @@ def test_upgrade_and_restart(tmp_path):
         assert conn.execute("SELECT title FROM books").fetchone() == ("Story",)
     with closing(db._connect()) as conn:
         for pragma, expected in (
-            ("user_version", 2),
+            ("user_version", 3),
             ("journal_mode", "wal"),
             ("foreign_keys", 1),
             ("busy_timeout", 5000),
@@ -70,8 +70,11 @@ def test_upgrade_and_restart(tmp_path):
     with closing(backup.connect(previous, readonly=True)) as conn:
         assert conn.execute("PRAGMA user_version").fetchone() == (1,)
         assert conn.execute("SELECT title FROM books").fetchone() == ("Story",)
+    (account_copy,) = db.backups.directory.glob("before-v3-*.db")
+    with closing(backup.connect(account_copy, readonly=True)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (2,)
     Database(path)
-    assert set(db.backups.directory.glob("before-*.db")) == {saved, previous}
+    assert set(db.backups.directory.glob("before-*.db")) == {saved, previous, account_copy}
 
 
 @pytest.mark.parametrize("fault", ["directory", "verification", "migration", "future", "unknown"])
@@ -108,6 +111,7 @@ def test_daily_rotation_restart_and_failure(tmp_path):
     db = Database(path)
     directory = db.backups.directory
     (migration_copy,) = directory.glob("before-v2-*.db")
+    (program_copy,) = directory.glob("before-v3-*.db")
     unrelated = directory / "before-v1-example.db"
     unrelated.touch()
     now = datetime(2026, 1, 1, 23, 30, tzinfo=UTC)
@@ -116,6 +120,7 @@ def test_daily_rotation_restart_and_failure(tmp_path):
     assert sorted(p.name for p in directory.iterdir()) == [
         unrelated.name,
         migration_copy.name,
+        program_copy.name,
         *[f"readframe-2026-01-{day:02}.db" for day in range(4, 18)],
     ]
     last = directory / "readframe-2026-01-17.db"
@@ -215,9 +220,9 @@ def test_restart_after_interrupted_first_start(tmp_path):
     db = Database(path)
     assert db.get_settings()["paused"]
     assert Database(path).healthy()
-    (saved,) = db.backups.directory.iterdir()
-    assert saved.name.startswith("before-v2-")
-    backup.verify(saved)
+    for version in (2, 3):
+        (saved,) = db.backups.directory.glob(f"before-v{version}-*.db")
+        backup.verify(saved)
 
 
 @pytest.mark.parametrize(

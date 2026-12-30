@@ -19,12 +19,13 @@ from zoneinfo import ZoneInfo
 import pytest
 import uvicorn
 from conftest import TEST_FAILED
+from fastapi.responses import Response
 from PIL import Image
 from playwright.sync_api import Error, Page, expect, sync_playwright
 from test_core import SAMPLE_HTML, FakeFrame, FakeGemini, FakeReadwise, _make_config
 
 from app.db import Database
-from app.main import create_app
+from app.main import STATIC_DIR, create_app
 from app.service import ReadFrameService
 
 TRACE_DIR = Path(__file__).resolve().parent.parent / "test-results"
@@ -146,6 +147,19 @@ def server(tmp_path: Path, request):
 
     # The poller stays off, so nothing happens that a test did not ask for.
     app = create_app(config=cfg, service=service, start_poller=False)
+
+    @app.get("/v3.js")
+    def old_worker(fail: str):
+        # v3 used the same network-first worker. Fail one fetch inside the
+        # worker, where Playwright page routing cannot intercept it.
+        assert fail in {"/", "/static/app.js"}
+        worker = (STATIC_DIR / "sw.js").read_text().replace("shell-v4", "shell-v3")
+        worker = worker.replace("/static/app-v4.js", "/static/app.js")
+        worker = worker.replace(
+            "fetch(request).then", f"(path === {fail!r} ? Promise.reject() : fetch(request)).then"
+        )
+        return Response(worker, media_type="text/javascript")
+
     # uvloop would open connections past the audit hook.
     uv_server = uvicorn.Server(uvicorn.Config(app, loop="asyncio", log_level="warning"))
     sock = socket.create_server(("127.0.0.1", 0))
@@ -177,7 +191,7 @@ def server(tmp_path: Path, request):
 def open_page(browser, server, request):
     """Open a path in a fresh browser profile. The page clock starts at `now`.
 
-    With `freeze` no timer fires: no polling, and toasts stay. Service workers are blocked,
+    With `freeze` no timer fires: no polling, and toasts stay. Service workers are blocked by default,
     so every test gets the files under test and never a cached copy.
     """
     contexts = []
@@ -190,7 +204,7 @@ def open_page(browser, server, request):
     def _open(path: str, *, now: datetime = NOON, freeze: bool = True, **options) -> Page:
         context = browser.new_context(
             base_url=server.url,
-            service_workers="block",
+            service_workers=options.pop("service_workers", "block"),
             timezone_id="Europe/Zurich",
             **(options or DESKTOP),
         )
@@ -583,3 +597,187 @@ def test_settings_wait_for_initial_state_before_accepting_changes(server, open_p
     switch.click()
     expect(page.get_by_role("status")).to_have_text("Saved")
     assert not server.db.get_settings()["night_dim_enabled"]
+
+
+def install_v3(page, fail):
+    # Reconstruct the relevant 0.4.0 differences without a checkout of
+    # the previous release: no startup fallback, key controls or launch guard.
+    html = (STATIC_DIR / "index.html").read_text().replace("/static/app-v4.js", "/static/app.js")
+    html = html.replace('id="browse" hidden', 'id="browse"').replace(
+        'id="player" hidden', 'id="player"'
+    )
+    html = re.sub(r'<div [^>]*id="startup".*?</div>', "", html, flags=re.S)
+    html = re.sub(r'<button [^>]*id="manageKeys".*?</button>', "", html)
+    html = re.sub(r'<dialog [^>]*id="keySheet".*?</dialog>', "", html, flags=re.S)
+    script = (STATIC_DIR / "app.js").read_text()
+    script = script.replace("if (document.prerendering || document.hidden) return;", "")
+    script = re.sub(
+        r"async function keyAction.*?function accessFields",
+        "function accessFields",
+        script,
+        flags=re.S,
+    )
+    script = re.sub(r".*manageKeys.*|.*keySheet.*", "", script)
+    page.evaluate(
+        """async ([fail, html, script]) => {
+        const sw = navigator.serviceWorker;
+        await sw.register("/v3.js?fail=" + fail);
+        await sw.ready;
+        if (!sw.controller) await new Promise(resolve => sw.addEventListener("controllerchange", resolve, {once:true}));
+        const cache = await caches.open("readframe-shell-v3");
+        await cache.put("/", new Response(html, {headers: {"Content-Type": "text/html; charset=utf-8"}}));
+        await cache.put("/static/app.js", new Response(script, {headers: {"Content-Type": "text/javascript"}}));
+    }""",
+        [fail, html, script],
+    )
+
+
+def check_v4(page):
+    assert (
+        page.evaluate("""async () => {
+        const sw = navigator.serviceWorker;
+        if (!sw.controller.scriptURL.endsWith("/sw.js"))
+            await new Promise(resolve => sw.addEventListener("controllerchange", resolve, {once:true}));
+        const worker = sw.controller;
+        if (worker.state !== "activated")
+            await new Promise(resolve => worker.addEventListener("statechange", resolve, {once:true}));
+        return worker.state;
+    }""")
+        == "activated"
+    )
+    assert page.evaluate("caches.keys()") == ["readframe-shell-v4"]
+
+
+@pytest.mark.parametrize("fail", ["/", "/static/app.js"])
+def test_installed_pwa_upgrade(server, open_page, fail):
+    page = open_page("/api/health", service_workers="allow")
+    install_v3(page, fail)
+    page.add_init_script(
+        "Object.defineProperty(document, 'prerendering', {value:true, configurable:true})"
+    )
+    writes = []
+    page.on("request", lambda req: writes.append(req.url) if req.method == "PATCH" else None)
+    page.goto("/?painting=start")
+    expect(page.locator("#manageKeys")).to_have_count(0 if fail == "/" else 1)
+    expect(page.locator("#connections")).to_contain_text("Verified")
+    check_v4(page)
+    assert not writes
+    page.evaluate("""() => {
+        Object.defineProperty(document, 'prerendering', {value:false});
+        document.dispatchEvent(new Event('prerenderingchange'));
+    }""")
+    expect(page.get_by_role("status")).to_contain_text("Painting started")
+    assert len(writes) == 1
+    page.context.set_offline(True)
+    page.goto("/")
+    expect(page.locator("#playerOffline")).to_be_visible()
+    expect(page.locator("#manageKeys")).to_have_count(1)
+    assert len(writes) == 1
+
+
+def test_interrupted_pwa_upgrade_can_retry_without_script(server, open_page):
+    page = open_page("/api/health", service_workers="allow")
+    install_v3(page, "/static/app.js")
+    page.route("**/static/app-v4.js", lambda route: route.abort())
+    scripts = []
+    page.on(
+        "request", lambda req: scripts.append(req.url) if req.resource_type == "script" else None
+    )
+    page.goto("/")
+    assert page.evaluate("caches.keys()") == ["readframe-shell-v3"]
+    page.context.set_offline(True)
+    page.goto("/")
+    retry = page.get_by_role("link", name="Try again")
+    expect(retry).to_be_visible()
+    expect(page.get_by_text("Check your connection and try again.")).to_be_visible()
+    expect(page.locator("#browse")).to_be_hidden()
+    expect(page.locator("#player")).to_be_hidden()
+    page.goto("/?painting=start")
+    expect(retry).to_be_visible()
+    assert scripts and all(url.endswith("/static/app-v4.js") for url in scripts)
+    page.unroute("**/static/app-v4.js")
+    page.context.set_offline(False)
+    retry.click()
+    expect(page.locator("#connections")).to_contain_text("Verified")
+    expect(retry).to_have_count(0)
+    check_v4(page)
+    assert server.db.get_settings()["paused"]
+    assert not server.gemini.calls
+
+
+@pytest.mark.parametrize("server", ["sample"], indirect=True)
+def test_shortcuts_wait_for_activation_and_sign_in(server, open_page):
+    page = open_page("/api/health", service_workers="allow")
+    install_v3(page, "/")
+    page.goto("/#settings")
+    expect(page.locator("#manageKeys")).to_have_count(0)
+    check_v4(page)
+    page.get_by_label("Access token", exact=True).fill("sample")
+    page.locator("#accessSubmit").click()
+    expect(page.locator("#connections")).to_contain_text("Verified")
+    page.reload()
+    expect(page.locator("#connections")).to_contain_text("Verified")
+    page.locator("#accountAction").click()
+    page.locator("#setupCode").fill((server.db.db_path.parent / "setup-code").read_text().strip())
+    page.locator("#username").fill("reader")
+    page.locator("#password").fill("sample password")
+    page.locator("#accessSubmit").click()
+    expect(page.locator("#accessNote")).to_contain_text("Signed in")
+    writes = []
+    page.on("request", lambda req: writes.append(req.url) if req.method == "PATCH" else None)
+    page.add_init_script(
+        "Object.defineProperty(document, 'prerendering', {value:true, configurable:true})"
+    )
+    for action in ("start", "stop"):
+        if action == "stop":
+            page.context.clear_cookies()
+        page.goto("/?painting=" + action)
+        if action == "stop":
+            page.locator("#username").fill("reader")
+            page.locator("#password").fill("sample password")
+            page.locator("#accessSubmit").click()
+        expect(page.locator("#accessNote")).to_contain_text("Signed in")
+        expect(page.locator("#connections")).to_contain_text("Verified")
+        assert not writes
+        page.evaluate("""() => {
+            Object.defineProperty(document, 'prerendering', {value:false});
+            document.dispatchEvent(new Event('prerenderingchange'));
+        }""")
+        expect(page.get_by_role("status")).to_contain_text(
+            "Painting " + ("started" if action == "start" else "stopped")
+        )
+        assert server.db.get_settings()["paused"] == (action == "stop")
+        assert len(writes) == 1
+        writes.clear()
+    assert not server.gemini.calls
+
+
+@pytest.mark.parametrize("device", [DESKTOP, PHONE, {"viewport": {"width": 320, "height": 640}}])
+def test_manage_program_keys(server, open_page, device):
+    page = open_page("/#settings", **device)
+    manage = page.locator("#manageKeys")
+    expect(manage).to_be_hidden()
+    page.locator("#accountAction").click()
+    page.locator("#setupCode").fill((server.db.db_path.parent / "setup-code").read_text().strip())
+    page.locator("#username").fill("reader")
+    page.locator("#password").fill("sample password")
+    page.locator("#accessSubmit").click()
+    manage.click()
+    page.locator("#keyName").fill("Monitor" * 9)
+    page.locator("#createKey").click()
+    key = page.locator("#newKey")
+    expect(key).to_be_visible()
+    bearer = {"Authorization": "Bearer " + key.input_value()}
+    page.locator("#closeKeys").click()
+    expect(key).to_have_value("")
+    assert page.request.get("/api/v1/status", headers=bearer).ok
+    manage.click()
+    expect(page.locator("#keyList")).to_contain_text("Last used")
+    assert page.locator("#keySheet .sheet-scroll").evaluate(
+        "el => el.scrollWidth <= el.clientWidth"
+    )
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="Revoke").click()
+    expect(page.locator("#keyList")).to_be_empty()
+    assert page.request.get("/api/v1/status", headers=bearer).status == 401
+    assert not server.gemini.calls and not server.displays.client_count

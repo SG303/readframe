@@ -104,7 +104,14 @@ def account_schema(conn: sqlite3.Connection) -> None:
     )""")
 
 
-MIGRATIONS = (initial_schema, account_schema)
+def program_schema(conn: sqlite3.Connection) -> None:
+    conn.execute("""CREATE TABLE program_keys (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL,
+        digest TEXT NOT NULL UNIQUE, last_used TEXT
+    )""")
+
+
+MIGRATIONS = (initial_schema, account_schema, program_schema)
 
 
 def schema(conn: sqlite3.Connection) -> dict[str, str]:

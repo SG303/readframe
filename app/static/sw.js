@@ -1,11 +1,11 @@
 // Caches the app shell only, so the installed app opens without a connection.
 // API calls, artwork and /tv always go to the network.
-const CACHE = "readframe-shell-v3";
+const CACHE = "readframe-shell-v4";
 const SHELL = [
   "/",
   "/manifest.webmanifest",
   "/static/app.css",
-  "/static/app.js",
+  "/static/app-v4.js",
   "/static/fonts/onest-latin.woff2",
   "/static/fonts/onest-latin-ext.woff2",
   "/static/icons/icon-192.png",

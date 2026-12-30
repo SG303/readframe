@@ -33,7 +33,7 @@
     <symbol id="i-sync" viewBox="0 0 24 24"><path d="M19 8a8 8 0 0 0-14-1M5 3v4h4M5 16a8 8 0 0 0 14 1M19 21v-4h-4" /></symbol>
   </svg>
 
-  <div class="browse" id="browse">
+  <div class="browse" id="browse" hidden>
     <nav class="tabs" aria-label="Main">
       <a href="#pictures" data-tab="pictures"><svg><use href="#i-grid" /></svg>Pictures</a>
       <a href="#books" data-tab="books"><svg><use href="#i-book" /></svg>Books</a>
@@ -89,6 +89,7 @@
         <div class="rows">
           <p class="lead" id="accessNote"></p>
           <button class="row" type="button" id="accountAction" hidden></button>
+          <button class="row" type="button" id="manageKeys" hidden>Program keys</button>
           <button class="row" type="button" id="logout" hidden>Sign out</button>
         </div>
         <h2>Connections</h2>
@@ -106,7 +107,7 @@
     </div>
   </div>
 
-  <section class="player" id="player" aria-label="On display">
+  <section class="player" id="player" hidden aria-label="On display">
     <img class="glow" id="glow" alt="" />
     <div class="shade"></div>
     <header class="player-top">
@@ -208,6 +209,25 @@
     </form>
   </dialog>
 
+  <dialog class="sheet" id="keySheet" aria-labelledby="keyTitle">
+    <form id="keyForm" method="post">
+      <div class="sheet-scroll">
+        <h2 id="keyTitle">Program keys</h2>
+        <p class="lead">Read only whether automatic painting is on. No books, pictures or paid actions.</p>
+        <div id="keyList" class="rows"></div>
+        <label id="keyNameLabel">Program name<input class="search" id="keyName" maxlength="64" required autocomplete="off" /></label>
+        <label id="keyResult" hidden>Copy this key now. It is shown only once.
+          <input class="search" id="newKey" readonly autocomplete="off" />
+        </label>
+        <p role="alert" id="keyError"></p>
+      </div>
+      <div class="sheet-foot">
+        <button class="cta" type="submit" id="createKey">Create key</button>
+        <button type="button" class="cancel" id="closeKeys">Done</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog class="sheet" id="changeSheet" aria-labelledby="changeTitle">
     <form id="changeForm" method="post">
       <div class="sheet-scroll">
@@ -225,6 +245,11 @@
   </dialog>
 
   <div class="toast" id="toast" role="status" popover="manual"></div>
-  <script src="/static/app.js"></script>
+  <script src="/static/app-v4.js"></script>
+  <div class="player-empty" id="startup">
+    <h2>ReadFrame hasn’t loaded</h2>
+    <p>Check your connection and try again.</p>
+    <a class="pill solid" href="/">Try again</a>
+  </div>
 </body>
 </html>

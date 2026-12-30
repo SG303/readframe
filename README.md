@@ -123,7 +123,17 @@ iPhone the home screen icon works too.
 On Android, long-press the app icon for **Start painting** and **Stop painting**.
 Drag either one onto the home screen to get its own icon. Opening
 `/?painting=start` or `/?painting=stop` does the same, for example from an NFC tag
-next to your couch.
+next to your couch. Shortcuts wait for a visible page and any required sign-in.
+Preloading a link does not change the painting setting in 0.5.0.
+
+When upgrading an installed app from 0.4.0, open the main icon online first,
+then reopen it before using shortcuts. The previous page can still sign in
+while the new script loads. Program keys appear in Settings after the updated
+page loads and you sign in. If the script download was interrupted, reconnect
+and choose **Try again**. This opens the home page without running a shortcut.
+If both the page and script still come from the
+old cache, the old shortcut behaviour remains, including possible activation
+during preload. An update cannot change code already running offline.
 
 > [!IMPORTANT]
 > ReadFrame is designed for private LAN or Tailscale use. If you expose it
@@ -136,7 +146,7 @@ next to your couch.
 
 **Without `READFRAME_API_TOKEN`, the app stays open even after account setup.**
 With it set, a valid shared token or account session is needed for the gallery,
-originals, state and controls. Existing devices keep working. Programs should
+originals, state and controls. Existing devices keep working. Legacy clients can still
 send the shared token in `X-API-Token`. Avoid query strings, which proxies and
 browsers may record. A device using the token gets an image-only cookie when
 it reads state. Signing in with a password replaces the saved token on that
@@ -177,6 +187,25 @@ copy and the dimming setting. Switching pictures invalidates the previous
 address. Previously downloaded files and browser caches from older releases
 cannot be recalled. Clear old browser caches on shared devices.
 
+### Program keys
+
+Sign in and open **Settings → Account → Program keys**. Give each program a
+name and create a separate key. Copy it immediately into that program's private
+server configuration. ReadFrame stores only a hash. Reopen the list to see the
+last successful use or revoke one key immediately. Even on an open installation
+only a signed-in account can manage keys.
+
+Send `GET /api/v1/status` over HTTPS with `Authorization: Bearer <key>`.
+The only response field is `painting_enabled` (boolean), the **Paint while I
+read** setting. Checking it never registers a display, contacts a device or
+starts generation. No books, pictures, account data or error details are shared.
+Keep the key out of URLs and logs. Do not forward it across redirects.
+
+Only a program key can read this endpoint. A supplied Authorization header
+takes precedence over cookies and shared tokens. Invalid or revoked keys
+return 401. Valid keys on any other route return 403. Use the public health
+check without credentials. Existing browser and TV clients need no change.
+
 ## Configuration
 
 See [`.env.example`](.env.example) for all environment variables:
@@ -200,7 +229,10 @@ Run one instance per data directory. In Compose, leave `DATA_DIR` unset or set i
 to `/data` so the host's `./data` mount is used. Check older environment files
 for a local `./data` override before upgrading. For a separate backup mount,
 set `BACKUP_DIR` to its **container** path and mount it writable by UID 1000.
-Keep backups private. They contain reading history, prompts, settings, password hashes and session records. After restoring a backup, reset the password to invalidate restored sessions.
+Keep backups private. They contain reading history, prompts, settings, password
+hashes, session records and program key hashes. After restoring a backup, reset
+the password to invalidate restored sessions. Review restored program keys and
+revoke any that should no longer work before reconnecting.
 
 On startup ReadFrame recognises the unversioned 0.2.2 schema. Before each
 pending migration of an existing database it creates and verifies a separate

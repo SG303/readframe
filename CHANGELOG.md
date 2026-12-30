@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-30
+
+### Added
+
+- Signed-in users can create named, individually revocable program keys and check their last use in Settings. Each key can only read whether automatic painting is enabled.
+
+### Fixed
+
+- Start and stop shortcuts wait until the page is visible and active before changing the painting setting.
+- Installed apps upgrading from 0.4.0 can still sign in with a cached page. The new page uses a separate script address to avoid loading old shortcut behaviour and offers a retry link if the download fails.
+
 ## [0.4.0] - 2026-12-29
 
 ### Added
@@ -73,7 +84,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web app now works with `READFRAME_API_TOKEN` set: it asks for the token once and remembers it on the device.
 - Deleting the picture shown on The Frame in the web app replaces it there with the current picture, or restores your own art when none is left.
 
-[Unreleased]: https://github.com/SG303/readframe/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/SG303/readframe/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/SG303/readframe/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/SG303/readframe/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/SG303/readframe/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/SG303/readframe/compare/v0.2.1...v0.2.2
