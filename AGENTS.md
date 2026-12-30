@@ -89,6 +89,10 @@ bump means new features or a breaking change, and a PATCH bump means fixes only.
   Only the current display copy is public. Keep setup-code private. Reset the
   password with `uv run python -m app.account`. Only retry explicit access
   rejections before handler execution, never ambiguous failures.
+- **Program keys:** Only a signed-in session manages keys under `/api/account/keys`.
+  Authorization takes priority over all other credentials. Only GET `/api/v1/status`
+  accepts program keys. Keep the response limited to the painting switch. Declare
+  `x-access` on each route and keep new routes closed to program keys.
 - **Web app (`/`):** Plain HTML/CSS/JS in `app/static/` without a build step.
   "Ambilight" design: black room, white controls, the artwork is the only colour.
   It polls `/api/state` and must never subscribe to `/api/tv/events`, because

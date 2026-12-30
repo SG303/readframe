@@ -691,9 +691,9 @@ let accessMode;
 let pendingAccess;
 let finishAccess;
 
-async function accountRequest(action = "", body) {
+async function accountRequest(action = "", body, method = "POST") {
   const res = await fetch("/api/account" + action, body ? {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   } : { cache: "no-store" });
   const data = await res.json();
   if (!res.ok) throw Object.assign(new Error(data.detail || "Check your details."), { status: res.status });
@@ -708,8 +708,73 @@ async function updateAccount() {
     ? `Signed in as ${account.username}. Sign in again after 90 days without use. ${policy}` : policy;
   $("accountAction").hidden = false;
   $("accountAction").textContent = account.username ? "Change password" : account.configured ? "Sign in" : "Set up account";
-  $("logout").hidden = !account.username;
+  $("logout").hidden = $("manageKeys").hidden = !account.username;
 }
+
+async function keyAction(work) {
+  $("keyError").textContent = "";
+  $("createKey").disabled = $("closeKeys").disabled = $("keyList").inert = true;
+  try {
+    await work();
+  } catch (error) {
+    $("keyError").textContent = error.message;
+    if (error.status === 401) await updateAccount().catch(() => {});
+  } finally {
+    $("createKey").disabled = $("closeKeys").disabled = $("keyList").inert = false;
+  }
+}
+
+async function listKeys() {
+  const keys = await accountRequest("/keys");
+  $("keyList").replaceChildren();
+  for (const key of keys) {
+    const row = document.createElement("div");
+    row.className = "row";
+    const name = document.createElement("span");
+    name.textContent = key.name;
+    const used = document.createElement("small");
+    used.textContent = key.last_used ? "Last used " + new Date(key.last_used).toLocaleString() : "Never used";
+    name.append(used);
+    const revoke = document.createElement("button");
+    revoke.type = "button";
+    revoke.textContent = "Revoke";
+    revoke.onclick = () => {
+      if (confirm(`Revoke the key for ${key.name}?`)) keyAction(async () => {
+        await accountRequest("/keys/" + key.id, {}, "DELETE");
+        row.remove();
+        toast("Key revoked");
+      });
+    };
+    row.append(name, revoke);
+    $("keyList").append(row);
+  }
+}
+
+$("manageKeys").onclick = () => {
+  $("keyList").replaceChildren();
+  $("keyResult").hidden = true;
+  $("keyList").hidden = $("keyNameLabel").hidden = $("createKey").hidden = false;
+  $("keySheet").showModal();
+  keyAction(listKeys);
+};
+$("keySheet").oncancel = (event) => { if ($("closeKeys").disabled) event.preventDefault(); };
+$("closeKeys").onclick = () => $("keySheet").close();
+$("keySheet").onclose = () => {
+  $("keyForm").reset();
+  $("keyList").replaceChildren();
+};
+$("newKey").onclick = () => $("newKey").select();
+$("keyForm").onsubmit = (event) => {
+  event.preventDefault();
+  if ($("createKey").disabled || $("createKey").hidden) return;
+  keyAction(async () => {
+    const result = await accountRequest("/keys", { name: $("keyName").value });
+    $("keyList").hidden = $("keyNameLabel").hidden = $("createKey").hidden = true;
+    $("keyResult").hidden = false;
+    $("newKey").value = result.key;
+    $("newKey").select();
+  });
+};
 
 function accessFields(mode) {
   accessMode = mode;
@@ -731,6 +796,7 @@ function accessFields(mode) {
 
 function lock() {
   if ($("locked").open) return;
+  $("keySheet").close();
   clearTimeout(pollTimer);
   $("toast").hidePopover();
   // Hiding a focused input can fire change. Keep that draft local.
@@ -877,6 +943,7 @@ let launchAction = new URLSearchParams(location.search).get("painting");
 if (location.search) history.replaceState(null, "", "/");
 
 async function runLaunchAction() {
+  if (document.prerendering || document.hidden) return;
   const action = launchAction;
   if (!["start", "stop"].includes(action) || (!state && !offline)) return; // Token still missing.
   launchAction = null;
@@ -884,11 +951,15 @@ async function runLaunchAction() {
   else await act(null, () => setPainting(action === "start"));
 }
 
+document.addEventListener("prerenderingchange", runLaunchAction);
 window.addEventListener("hashchange", route);
 window.addEventListener("resize", () => state && renderPlayer());
 desktop.addEventListener("change", route);
 document.addEventListener("visibilitychange", async () => {
-  if (!document.hidden) await refresh();
+  if (!document.hidden) {
+    await refresh();
+    await runLaunchAction();
+  }
   schedulePoll();
 });
 

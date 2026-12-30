@@ -177,7 +177,7 @@ def server(tmp_path: Path, request):
 def open_page(browser, server, request):
     """Open a path in a fresh browser profile. The page clock starts at `now`.
 
-    With `freeze` no timer fires: no polling, and toasts stay. Service workers are blocked,
+    With `freeze` no timer fires: no polling, and toasts stay. Service workers are blocked by default,
     so every test gets the files under test and never a cached copy.
     """
     contexts = []
@@ -190,7 +190,7 @@ def open_page(browser, server, request):
     def _open(path: str, *, now: datetime = NOON, freeze: bool = True, **options) -> Page:
         context = browser.new_context(
             base_url=server.url,
-            service_workers="block",
+            service_workers=options.pop("service_workers", "block"),
             timezone_id="Europe/Zurich",
             **(options or DESKTOP),
         )
@@ -583,3 +583,85 @@ def test_settings_wait_for_initial_state_before_accepting_changes(server, open_p
     switch.click()
     expect(page.get_by_role("status")).to_have_text("Saved")
     assert not server.db.get_settings()["night_dim_enabled"]
+
+
+@pytest.mark.parametrize("server", ["sample"], indirect=True)
+def test_shortcuts_wait_for_activation_and_sign_in(server, open_page):
+    page = open_page("/api/health", service_workers="allow")
+    page.evaluate("async () => (await caches.open('readframe-shell-v3')).add('/')")
+    page.goto("/#settings")
+    page.evaluate("navigator.serviceWorker.ready.then(() => true)")
+    page.evaluate("""async () => {
+        const sw = navigator.serviceWorker;
+        if (!sw.controller) await new Promise(resolve => sw.addEventListener("controllerchange", resolve, {once:true}));
+    }""")
+    assert page.evaluate("caches.keys()") == ["readframe-shell-v4"]
+    page.get_by_label("Access token", exact=True).fill("sample")
+    page.locator("#accessSubmit").click()
+    expect(page.locator("#connections")).to_contain_text("Verified")
+    page.reload()
+    expect(page.locator("#connections")).to_contain_text("Verified")
+    page.locator("#accountAction").click()
+    page.locator("#setupCode").fill((server.db.db_path.parent / "setup-code").read_text().strip())
+    page.locator("#username").fill("reader")
+    page.locator("#password").fill("sample password")
+    page.locator("#accessSubmit").click()
+    expect(page.locator("#accessNote")).to_contain_text("Signed in")
+    writes = []
+    page.on("request", lambda req: writes.append(req.url) if req.method == "PATCH" else None)
+    page.add_init_script(
+        "Object.defineProperty(document, 'prerendering', {value:true, configurable:true})"
+    )
+    for action in ("start", "stop"):
+        if action == "stop":
+            page.context.clear_cookies()
+        page.goto("/?painting=" + action)
+        if action == "stop":
+            page.locator("#username").fill("reader")
+            page.locator("#password").fill("sample password")
+            page.locator("#accessSubmit").click()
+        expect(page.locator("#accessNote")).to_contain_text("Signed in")
+        expect(page.locator("#connections")).to_contain_text("Verified")
+        assert not writes
+        page.evaluate("""() => {
+            Object.defineProperty(document, 'prerendering', {value:false});
+            document.dispatchEvent(new Event('prerenderingchange'));
+        }""")
+        expect(page.get_by_role("status")).to_contain_text(
+            "Painting " + ("started" if action == "start" else "stopped")
+        )
+        assert server.db.get_settings()["paused"] == (action == "stop")
+        assert len(writes) == 1
+        writes.clear()
+    assert not server.gemini.calls
+
+
+@pytest.mark.parametrize("device", [DESKTOP, PHONE, {"viewport": {"width": 320, "height": 640}}])
+def test_manage_program_keys(server, open_page, device):
+    page = open_page("/#settings", **device)
+    manage = page.locator("#manageKeys")
+    expect(manage).to_be_hidden()
+    page.locator("#accountAction").click()
+    page.locator("#setupCode").fill((server.db.db_path.parent / "setup-code").read_text().strip())
+    page.locator("#username").fill("reader")
+    page.locator("#password").fill("sample password")
+    page.locator("#accessSubmit").click()
+    manage.click()
+    page.locator("#keyName").fill("Monitor" * 9)
+    page.locator("#createKey").click()
+    key = page.locator("#newKey")
+    expect(key).to_be_visible()
+    bearer = {"Authorization": "Bearer " + key.input_value()}
+    page.locator("#closeKeys").click()
+    expect(key).to_have_value("")
+    assert page.request.get("/api/v1/status", headers=bearer).ok
+    manage.click()
+    expect(page.locator("#keyList")).to_contain_text("Last used")
+    assert page.locator("#keySheet .sheet-scroll").evaluate(
+        "el => el.scrollWidth <= el.clientWidth"
+    )
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="Revoke").click()
+    expect(page.locator("#keyList")).to_be_empty()
+    assert page.request.get("/api/v1/status", headers=bearer).status == 401
+    assert not server.gemini.calls and not server.displays.client_count

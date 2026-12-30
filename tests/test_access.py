@@ -287,3 +287,107 @@ def test_active_cookie_renewal(protected, tmp_path, scheme):
             assert "Max-Age=34560000" in renewal
             assert "HttpOnly" in renewal and "SameSite=strict" in renewal
             assert ("Secure" in renewal) == (scheme == "https")
+
+
+@pytest.mark.parametrize("protected_mode", [False, True])
+def test_program_keys(monkeypatch, tmp_path, protected_mode):
+    from app.account import digest
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    if protected_mode:
+        monkeypatch.setenv("READFRAME_API_TOKEN", "sample")
+    app = create_app(config=load_config(), start_poller=False)
+    owner = setup_client(app, tmp_path, "https")
+    guest = TestClient(app)
+    keys = "/api/account/keys"
+    status = "/api/v1/status"
+    assert guest.get(keys).status_code == 401
+    assert guest.post(keys, headers=ORIGIN, json={"name": "Monitor"}).status_code == 401
+    assert guest.get(keys, headers=TOKEN).status_code == 403
+    assert (
+        owner.post(
+            keys, headers={"Origin": "https://other.example.com"}, json={"name": "Monitor"}
+        ).status_code
+        == 403
+    )
+    assert owner.post(keys, json={"name": "  "}).status_code == 422
+    created = owner.post(keys, json={"name": "Monitor"})
+    assert "no-store" in created.headers["cache-control"]
+    raw = created.json()["key"]
+    bearer = {"Authorization": "Bearer " + raw}
+    other = {"Authorization": "Bearer " + owner.post(keys, json={"name": "Other"}).json()["key"]}
+    listed = owner.get(keys).json()
+    assert listed[1] == {"id": 1, "name": "Monitor", "last_used": None}
+    with app.state.service.db._connect() as conn:
+        assert conn.execute("SELECT digest FROM program_keys WHERE id=1").fetchone()[0] == digest(
+            raw
+        )
+    for headers in ({}, TOKEN, {"X-API-Token": raw}, {"Authorization": "Basic " + raw}):
+        assert owner.get(status, headers=headers, params={"token": raw}).status_code == 401
+    assert (
+        guest.get(status, headers=bearer | {"Origin": "https://other.example.com"}).status_code
+        == 403
+    )
+    assert owner.get(status, headers=list(bearer.items()) * 2).status_code == 401
+    paths = app.openapi()["paths"]
+    for path, operations in paths.items():
+        for method, operation in operations.items():
+            assert operation["x-access"] in {"open", "read", "write"}
+            if operation.get("x-program-key"):
+                assert (method, path, operation["x-access"]) == ("get", status, "read")
+                continue
+            result = owner.request(method, path, headers=TOKEN | bearer, params={"token": "sample"})
+            assert result.status_code == 403, (method, path)
+            invalid = owner.request(
+                method, path, headers=TOKEN | {"Authorization": "Bearer invalid"}
+            )
+            assert invalid.status_code == 401
+    assert owner.get(keys).json() == listed
+    result = guest.get(status, headers=bearer)
+    assert result.json() == {"painting_enabled": False}
+    assert "set-cookie" not in result.headers
+    schema = app.openapi()["components"]["schemas"]["ProgramStatus"]
+    assert set(result.json()) == set(schema["required"]) == set(schema["properties"])
+    assert owner.get(keys).json()[1]["last_used"]
+    assert owner.patch("/api/settings", json={"paused": False}).is_success
+    assert owner.get(status, headers=TOKEN | bearer).json() == {"painting_enabled": True}
+    assert guest.delete(keys + "/1", headers=ORIGIN).status_code == 401
+    assert owner.delete(keys + "/1").is_success
+    assert owner.get(status, headers=bearer | TOKEN).status_code == 401
+    assert owner.get("/api/state?token=sample", headers=bearer | TOKEN).status_code == 401
+    assert guest.get(status, headers=other).is_success
+    assert guest.get("/api/state", headers=TOKEN).is_success
+    assert owner.get("/api/state").is_success
+
+
+def test_program_upgrade_from_040(tmp_path, monkeypatch):
+    from datetime import UTC, datetime
+
+    from app import backup, migrations
+    from app.account import digest
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("READFRAME_API_TOKEN", "sample")
+    cfg = load_config()
+    with backup.connect(cfg.db_path) as conn:
+        migrations.initial_schema(conn)
+        migrations.account_schema(conn)
+        conn.execute("PRAGMA user_version=2")
+        conn.execute("INSERT INTO account VALUES(1,'reader','unused')")
+        conn.execute(
+            "INSERT INTO sessions VALUES(?,?,0)", (digest("device"), datetime.now(UTC).isoformat())
+        )
+        conn.execute("UPDATE settings SET value='13' WHERE key='daily_limit'")
+    app = create_app(config=cfg, start_poller=False)
+    client = TestClient(app, headers=ORIGIN, cookies={"readframe_session": "device"})
+    assert client.get("/api/state").json()["settings"]["daily_limit"] == 13
+    assert client.get("/api/account").json()["username"] == "reader"
+    key = client.post("/api/account/keys", json={"name": "Monitor"}).json()["key"]
+    restarted = TestClient(create_app(config=cfg, start_poller=False))
+    assert restarted.get("/api/v1/status", headers={"Authorization": "Bearer " + key}).is_success
+    assert restarted.get("/api/state", headers=TOKEN).is_success
+    (saved,) = cfg.backup_dir.glob("before-v3-*.db")
+    backup.verify(saved)
+    with backup.connect(saved, readonly=True) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone() == (2,)
+        assert conn.execute("SELECT username FROM account").fetchone() == ("reader",)

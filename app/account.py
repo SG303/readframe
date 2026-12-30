@@ -11,7 +11,7 @@ from pathlib import Path
 from threading import BoundedSemaphore
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.backup import connect
 from app.config import Config, load_config
@@ -102,6 +102,10 @@ class Credentials(BaseModel):
     new_password: str = ""
 
 
+class Program(BaseModel):
+    name: str = Field(min_length=1, max_length=64, pattern=r"\S")
+
+
 def account_routes(cfg: Config):
     path = cfg.db_path
     code = cfg.data_dir / "setup-code"
@@ -132,7 +136,7 @@ def account_routes(cfg: Config):
 
     router = APIRouter(prefix="/api/account", dependencies=[Depends(browser)])
 
-    @router.get("")
+    @router.get("", openapi_extra={"x-access": "open"})
     def status(request: Request):
         user = account()
         return {
@@ -140,6 +144,38 @@ def account_routes(cfg: Config):
             "protected": bool(cfg.api_token),
             "username": user[0] if user and session(request, path) else None,
         }
+
+    def signed_in(request: Request):
+        if not session(request, path):
+            raise HTTPException(401, "Sign in to manage program keys.")
+
+    @router.get("/keys", dependencies=[Depends(signed_in)], openapi_extra={"x-access": "read"})
+    def keys():
+        with closing(connect(path)) as conn:
+            return [
+                {"id": number, "name": name, "last_used": used}
+                for number, name, used in conn.execute(
+                    "SELECT id,name,last_used FROM program_keys ORDER BY id DESC"
+                )
+            ]
+
+    @router.post("/keys", dependencies=[Depends(signed_in)], openapi_extra={"x-access": "write"})
+    def create_key(program: Program):
+        raw = secrets.token_urlsafe(32)
+        with closing(connect(path)) as conn, conn:
+            conn.execute(
+                "INSERT INTO program_keys(name,digest) VALUES (?,?)",
+                (program.name.strip(), digest(raw)),
+            )
+        return {"key": raw}
+
+    @router.delete(
+        "/keys/{key_id}", dependencies=[Depends(signed_in)], openapi_extra={"x-access": "write"}
+    )
+    def revoke_key(key_id: int):
+        with closing(connect(path)) as conn, conn:
+            conn.execute("DELETE FROM program_keys WHERE id=?", (key_id,))
+        return {"revoked": True}
 
     def issue(conn, request, response):
         raw = secrets.token_urlsafe(32)
@@ -153,7 +189,7 @@ def account_routes(cfg: Config):
         set_session_cookie(response, raw, secure)
         response.delete_cookie("readframe_gallery", path="/api/images")
 
-    @router.post("/setup")
+    @router.post("/setup", openapi_extra={"x-access": "write"})
     def setup(data: Credentials, request: Request, response: Response):
         name = data.username.strip()
         if not 1 <= len(name) <= 80 or not 12 <= len(data.password) <= 1024:
@@ -207,15 +243,15 @@ def account_routes(cfg: Config):
                     conn.execute("DELETE FROM sessions")
                 issue(conn, request, response)
 
-    @router.post("/login")
+    @router.post("/login", openapi_extra={"x-access": "write"})
     def login(data: Credentials, request: Request, response: Response):
         authenticate(data, request, response, change=False)
 
-    @router.post("/password")
+    @router.post("/password", openapi_extra={"x-access": "write"})
     def change_password(data: Credentials, request: Request, response: Response):
         authenticate(data, request, response, change=True)
 
-    @router.post("/logout")
+    @router.post("/logout", openapi_extra={"x-access": "write"})
     def logout(request: Request, response: Response):
         with closing(connect(path)) as conn, conn:
             conn.execute(

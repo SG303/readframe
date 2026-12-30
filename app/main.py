@@ -4,7 +4,7 @@ import json
 import logging
 import secrets
 import tomllib
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from typing import Any
 
@@ -12,12 +12,13 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
+from fastapi.security import HTTPBearer
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from app.account import account_routes, check_origin, session, set_session_cookie
+from app.account import account_routes, check_origin, digest, session, set_session_cookie
 from app.config import Config, load_config
-from app.db import Database
+from app.db import Database, utc_now_iso
 from app.errors import client_message
 from app.frame import SamsungFrameClient
 from app.gemini import GeminiClient
@@ -60,6 +61,34 @@ class RevalidatedStaticFiles(StaticFiles):
         response = super().file_response(*args, **kwargs)
         response.headers.update(REVALIDATE)
         return response
+
+
+PROGRAM_STATUS = "/api/v1/status"
+
+
+class ProgramStatus(BaseModel):
+    painting_enabled: bool
+
+
+def authorize_program(request: Request, db: Database) -> None:
+    headers = request.headers.getlist("authorization")
+    scheme, _, raw = headers[0].partition(" ") if len(headers) == 1 else ("", "", "")
+    allowed = request.method == "GET" and request.scope["path"] == PROGRAM_STATUS
+    if scheme.lower() == "bearer" and raw:
+        with closing(db._connect()) as conn, conn:
+            key_hash = digest(raw)
+            if conn.execute("SELECT 1 FROM program_keys WHERE digest=?", (key_hash,)).fetchone():
+                if not allowed:
+                    raise HTTPException(403, "Program keys can only read operating status.")
+                check_origin(request, token=True)
+                if conn.execute(
+                    "UPDATE program_keys SET last_used=? WHERE digest=?",
+                    (utc_now_iso(), key_hash),
+                ).rowcount:
+                    return
+    raise HTTPException(
+        401, "A valid program key is required.", headers={"WWW-Authenticate": "Bearer"}
+    )
 
 
 class SettingsPatch(BaseModel):
@@ -216,7 +245,15 @@ def create_app(
 
     @app.middleware("http")
     async def security(request: Request, call_next):
-        response = await call_next(request)
+        try:
+            # Resolve explicit credentials before parsing bodies or considering any cookie.
+            if "authorization" in request.headers:
+                await asyncio.to_thread(authorize_program, request, svc.db)
+            response = await call_next(request)
+        except HTTPException as exc:
+            response = JSONResponse(
+                {"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers
+            )
         # Apply renewal to file responses too, without replacing a rotated cookie.
         renewal = getattr(request.state, "renew_session", None)
         if renewal and response.status_code < 400 and "set-cookie" not in response.headers:
@@ -232,13 +269,13 @@ def create_app(
             response.headers["Cache-Control"] = "private, no-store"
         return response
 
-    @app.get("/", response_class=HTMLResponse)
+    @app.get("/", response_class=HTMLResponse, openapi_extra={"x-access": "open"})
     async def index_page() -> HTMLResponse:
         return HTMLResponse(
             (STATIC_DIR / "index.html").read_text(encoding="utf-8"), headers=REVALIDATE
         )
 
-    @app.get("/manifest.webmanifest")
+    @app.get("/manifest.webmanifest", openapi_extra={"x-access": "open"})
     async def web_manifest() -> FileResponse:
         return FileResponse(
             STATIC_DIR / "manifest.webmanifest",
@@ -247,31 +284,42 @@ def create_app(
         )
 
     # Served from the root because a service worker only controls pages below its own path.
-    @app.get("/sw.js")
+    @app.get("/sw.js", openapi_extra={"x-access": "open"})
     async def service_worker() -> FileResponse:
         return FileResponse(STATIC_DIR / "sw.js", media_type="text/javascript", headers=REVALIDATE)
 
     app.mount("/static", RevalidatedStaticFiles(directory=STATIC_DIR), name="static")
 
-    @app.get("/tv", response_class=HTMLResponse)
+    @app.get("/tv", response_class=HTMLResponse, openapi_extra={"x-access": "open"})
     async def tv_page() -> HTMLResponse:
         return HTMLResponse((STATIC_DIR / "tv.html").read_text(encoding="utf-8"))
 
-    @app.get("/api/health")
+    @app.get("/api/health", openapi_extra={"x-access": "open"})
     def health() -> dict[str, str]:
         if not svc.db.healthy():
             raise HTTPException(status_code=503, detail="Database unavailable")
         return {"status": "ok", "version": VERSION}
 
-    @app.get("/api/state", dependencies=[Depends(require_access)])
+    @app.get(
+        PROGRAM_STATUS,
+        dependencies=[Depends(HTTPBearer())],
+        openapi_extra={"x-access": "read", "x-program-key": True},
+    )
+    def operating_status() -> ProgramStatus:
+        """Requires a program key in Authorization: Bearer."""
+        return ProgramStatus(painting_enabled=not svc.db.get_settings()["paused"])
+
+    @app.get(
+        "/api/state", dependencies=[Depends(require_access)], openapi_extra={"x-access": "read"}
+    )
     async def get_state() -> dict[str, Any]:
         return svc.get_state()
 
-    @app.get("/api/tv/current")
+    @app.get("/api/tv/current", openapi_extra={"x-access": "open"})
     async def get_tv_current() -> dict[str, Any]:
         return svc.get_tv_payload()
 
-    @app.get("/api/tv/image/{key}")
+    @app.get("/api/tv/image/{key}", openapi_extra={"x-access": "open"})
     async def tv_image(key: str) -> Response:
         try:
             path = svc.tv_image(key)
@@ -279,7 +327,7 @@ def create_app(
             raise HTTPException(404, "Image not found") from exc
         return Response(path.read_bytes(), media_type="image/jpeg")
 
-    @app.get("/api/tv/events")
+    @app.get("/api/tv/events", openapi_extra={"x-access": "open"})
     async def tv_events(request: Request) -> StreamingResponse:
         queue = svc.broadcaster.subscribe()
 
@@ -307,7 +355,9 @@ def create_app(
             },
         )
 
-    @app.post("/api/sync", dependencies=[Depends(require_access)])
+    @app.post(
+        "/api/sync", dependencies=[Depends(require_access)], openapi_extra={"x-access": "write"}
+    )
     async def sync_readwise() -> dict[str, Any]:
         try:
             await svc.sync_readwise()
@@ -320,7 +370,11 @@ def create_app(
                 status_code=502, detail=client_message(exc, "Readwise sync")
             ) from exc
 
-    @app.post("/api/frame/session/end", dependencies=[Depends(require_access)])
+    @app.post(
+        "/api/frame/session/end",
+        dependencies=[Depends(require_access)],
+        openapi_extra={"x-access": "write"},
+    )
     async def end_frame_session() -> dict[str, Any]:
         try:
             await svc.end_frame_session()
@@ -331,13 +385,19 @@ def create_app(
                 status_code=502, detail=client_message(exc, "Restoring your own art")
             ) from exc
 
-    @app.patch("/api/settings", dependencies=[Depends(require_access)])
+    @app.patch(
+        "/api/settings", dependencies=[Depends(require_access)], openapi_extra={"x-access": "write"}
+    )
     async def patch_settings(patch: SettingsPatch) -> dict[str, Any]:
         svc.db.update_settings(patch.model_dump(exclude_none=True))
         svc.broadcast_current_tv()
         return svc.get_state()
 
-    @app.patch("/api/books/{doc_id}", dependencies=[Depends(require_access)])
+    @app.patch(
+        "/api/books/{doc_id}",
+        dependencies=[Depends(require_access)],
+        openapi_extra={"x-access": "write"},
+    )
     async def patch_book(doc_id: str, patch: BookPatch) -> dict[str, Any]:
         updated = svc.db.update_book(
             doc_id,
@@ -348,7 +408,11 @@ def create_app(
             raise HTTPException(status_code=404, detail="Book not found")
         return svc.get_state()
 
-    @app.post("/api/books/{doc_id}/generate", dependencies=[Depends(require_access)])
+    @app.post(
+        "/api/books/{doc_id}/generate",
+        dependencies=[Depends(require_access)],
+        openapi_extra={"x-access": "write"},
+    )
     async def generate_for_book(doc_id: str, req: GenerateRequest | None = None) -> dict[str, Any]:
         sync_first = req.sync_first if req is not None else True
         comp_mode = req.composition_mode if req is not None else None
@@ -363,7 +427,11 @@ def create_app(
             status = 429 if "Daily generation limit" in str(exc) else 502
             raise HTTPException(status_code=status, detail=client_message(exc, "Painting")) from exc
 
-    @app.post("/api/images/{image_id}/show", dependencies=[Depends(require_access)])
+    @app.post(
+        "/api/images/{image_id}/show",
+        dependencies=[Depends(require_access)],
+        openapi_extra={"x-access": "write"},
+    )
     async def show_image(image_id: str) -> dict[str, Any]:
         try:
             tv = await svc.show_image_on_display(image_id)
@@ -379,7 +447,11 @@ def create_app(
                 status_code=502, detail=client_message(exc, "Showing the picture")
             ) from exc
 
-    @app.patch("/api/images/{image_id}/favorite", dependencies=[Depends(require_access)])
+    @app.patch(
+        "/api/images/{image_id}/favorite",
+        dependencies=[Depends(require_access)],
+        openapi_extra={"x-access": "write"},
+    )
     async def favorite_image(image_id: str, patch: FavoritePatch) -> dict[str, Any]:
         try:
             svc.set_image_favorite(image_id, patch.favorite)
@@ -387,14 +459,22 @@ def create_app(
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Image not found") from exc
 
-    @app.delete("/api/images/{image_id}", dependencies=[Depends(require_access)])
+    @app.delete(
+        "/api/images/{image_id}",
+        dependencies=[Depends(require_access)],
+        openapi_extra={"x-access": "write"},
+    )
     async def delete_image(image_id: str) -> dict[str, Any]:
         ok = svc.delete_image(image_id)
         if not ok:
             raise HTTPException(status_code=404, detail="Image not found")
         return svc.get_state()
 
-    @app.get("/api/images/{image_id}/file", dependencies=[Depends(require_access)])
+    @app.get(
+        "/api/images/{image_id}/file",
+        dependencies=[Depends(require_access)],
+        openapi_extra={"x-access": "read"},
+    )
     async def get_image_file(
         image_id: str,
         size: str = Query(default="full", pattern="^(full|tv|thumb)$"),
