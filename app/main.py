@@ -2,16 +2,20 @@ import asyncio
 import hmac
 import json
 import logging
+import secrets
 import tomllib
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from app.account import account_routes, check_origin, session, set_session_cookie
 from app.config import Config, load_config
 from app.db import Database
 from app.errors import client_message
@@ -29,6 +33,19 @@ logging.getLogger("httpx").setLevel(logging.WARNING)
 # samsungframetv logs the TV pairing token in plain text at INFO.
 logging.getLogger("samsungframetv").setLevel(logging.WARNING)
 logger = logging.getLogger("readframe")
+
+
+class PrivateQuery(logging.Filter):
+    """Keep legacy query credentials out of Uvicorn access logs."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple) and len(record.args) == 5:
+            address, method, target, version, status = record.args
+            record.args = (address, method, target.partition("?")[0], version, status)
+        return True
+
+
+logging.getLogger("uvicorn.access").addFilter(PrivateQuery())
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 VERSION = tomllib.loads((STATIC_DIR.parents[1] / "pyproject.toml").read_text())["project"][
@@ -102,15 +119,45 @@ def create_app(
     else:
         svc = service
 
-    def require_api_token(
-        x_api_token: str | None = Header(default=None),
-        token: str | None = Query(default=None),
-    ) -> None:
+    # Legacy browsers send the shared token on state requests. Image elements
+    # cannot set that header, so give them a process-local, image-only cookie.
+    gallery = secrets.token_urlsafe(32)
+
+    def require_access(request: Request, response: Response) -> None:
+        provided = request.headers.get("x-api-token", request.query_params.get("token"))
+        legacy = bool(
+            cfg.api_token
+            and provided
+            and hmac.compare_digest(provided.encode(), cfg.api_token.encode())
+        )
+        if request.method != "GET":
+            check_origin(request, token=legacy)
         if not cfg.api_token:
+            if request.url.path == "/api/state":
+                session(request, cfg.db_path)
             return
-        provided = x_api_token or token or ""
-        if not hmac.compare_digest(provided, cfg.api_token):
-            raise HTTPException(status_code=401, detail="Invalid or missing API token")
+        if legacy:
+            if request.url.path == "/api/state":
+                response.set_cookie(
+                    "readframe_gallery",
+                    gallery,
+                    path="/api/images",
+                    httponly=True,
+                    samesite="strict",
+                    secure=request.url.scheme == "https"
+                    or request.headers.get("referer", "").startswith("https://"),
+                )
+            return
+        if provided is None and "authorization" not in request.headers:
+            if request.scope["endpoint"] is get_image_file and hmac.compare_digest(
+                request.cookies.get("readframe_gallery", "").encode(), gallery.encode()
+            ):
+                return
+            if session(request, cfg.db_path):
+                return
+        raise HTTPException(
+            401, "Sign in or enter your access token.", headers={"X-ReadFrame-Access": "required"}
+        )
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -158,6 +205,32 @@ def create_app(
 
     app = FastAPI(title="ReadFrame", version=VERSION, lifespan=lifespan)
     app.state.service = svc
+    app.include_router(account_routes(cfg))
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_input(request: Request, exc: RequestValidationError):
+        # FastAPI includes rejected input in validation errors by default.
+        if request.url.path.startswith("/api/account"):
+            return JSONResponse({"detail": "Check your account details."}, status_code=422)
+        return await request_validation_exception_handler(request, exc)
+
+    @app.middleware("http")
+    async def security(request: Request, call_next):
+        response = await call_next(request)
+        # Apply renewal to file responses too, without replacing a rotated cookie.
+        renewal = getattr(request.state, "renew_session", None)
+        if renewal and response.status_code < 400 and "set-cookie" not in response.headers:
+            set_session_cookie(response, *renewal)
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'self'; object-src 'none'; "
+            "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+        )
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     @app.get("/", response_class=HTMLResponse)
     async def index_page() -> HTMLResponse:
@@ -190,13 +263,21 @@ def create_app(
             raise HTTPException(status_code=503, detail="Database unavailable")
         return {"status": "ok", "version": VERSION}
 
-    @app.get("/api/state", dependencies=[Depends(require_api_token)])
+    @app.get("/api/state", dependencies=[Depends(require_access)])
     async def get_state() -> dict[str, Any]:
         return svc.get_state()
 
     @app.get("/api/tv/current")
     async def get_tv_current() -> dict[str, Any]:
         return svc.get_tv_payload()
+
+    @app.get("/api/tv/image/{key}")
+    async def tv_image(key: str) -> Response:
+        try:
+            path = svc.tv_image(key)
+        except (KeyError, FileNotFoundError) as exc:
+            raise HTTPException(404, "Image not found") from exc
+        return Response(path.read_bytes(), media_type="image/jpeg")
 
     @app.get("/api/tv/events")
     async def tv_events(request: Request) -> StreamingResponse:
@@ -226,7 +307,7 @@ def create_app(
             },
         )
 
-    @app.post("/api/sync", dependencies=[Depends(require_api_token)])
+    @app.post("/api/sync", dependencies=[Depends(require_access)])
     async def sync_readwise() -> dict[str, Any]:
         try:
             await svc.sync_readwise()
@@ -239,7 +320,7 @@ def create_app(
                 status_code=502, detail=client_message(exc, "Readwise sync")
             ) from exc
 
-    @app.post("/api/frame/session/end", dependencies=[Depends(require_api_token)])
+    @app.post("/api/frame/session/end", dependencies=[Depends(require_access)])
     async def end_frame_session() -> dict[str, Any]:
         try:
             await svc.end_frame_session()
@@ -250,13 +331,13 @@ def create_app(
                 status_code=502, detail=client_message(exc, "Restoring your own art")
             ) from exc
 
-    @app.patch("/api/settings", dependencies=[Depends(require_api_token)])
+    @app.patch("/api/settings", dependencies=[Depends(require_access)])
     async def patch_settings(patch: SettingsPatch) -> dict[str, Any]:
         svc.db.update_settings(patch.model_dump(exclude_none=True))
         svc.broadcast_current_tv()
         return svc.get_state()
 
-    @app.patch("/api/books/{doc_id}", dependencies=[Depends(require_api_token)])
+    @app.patch("/api/books/{doc_id}", dependencies=[Depends(require_access)])
     async def patch_book(doc_id: str, patch: BookPatch) -> dict[str, Any]:
         updated = svc.db.update_book(
             doc_id,
@@ -267,7 +348,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="Book not found")
         return svc.get_state()
 
-    @app.post("/api/books/{doc_id}/generate", dependencies=[Depends(require_api_token)])
+    @app.post("/api/books/{doc_id}/generate", dependencies=[Depends(require_access)])
     async def generate_for_book(doc_id: str, req: GenerateRequest | None = None) -> dict[str, Any]:
         sync_first = req.sync_first if req is not None else True
         comp_mode = req.composition_mode if req is not None else None
@@ -282,7 +363,7 @@ def create_app(
             status = 429 if "Daily generation limit" in str(exc) else 502
             raise HTTPException(status_code=status, detail=client_message(exc, "Painting")) from exc
 
-    @app.post("/api/images/{image_id}/show", dependencies=[Depends(require_api_token)])
+    @app.post("/api/images/{image_id}/show", dependencies=[Depends(require_access)])
     async def show_image(image_id: str) -> dict[str, Any]:
         try:
             tv = await svc.show_image_on_display(image_id)
@@ -298,7 +379,7 @@ def create_app(
                 status_code=502, detail=client_message(exc, "Showing the picture")
             ) from exc
 
-    @app.patch("/api/images/{image_id}/favorite", dependencies=[Depends(require_api_token)])
+    @app.patch("/api/images/{image_id}/favorite", dependencies=[Depends(require_access)])
     async def favorite_image(image_id: str, patch: FavoritePatch) -> dict[str, Any]:
         try:
             svc.set_image_favorite(image_id, patch.favorite)
@@ -306,14 +387,14 @@ def create_app(
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="Image not found") from exc
 
-    @app.delete("/api/images/{image_id}", dependencies=[Depends(require_api_token)])
+    @app.delete("/api/images/{image_id}", dependencies=[Depends(require_access)])
     async def delete_image(image_id: str) -> dict[str, Any]:
         ok = svc.delete_image(image_id)
         if not ok:
             raise HTTPException(status_code=404, detail="Image not found")
         return svc.get_state()
 
-    @app.get("/api/images/{image_id}/file")
+    @app.get("/api/images/{image_id}/file", dependencies=[Depends(require_access)])
     async def get_image_file(
         image_id: str,
         size: str = Query(default="full", pattern="^(full|tv|thumb)$"),
@@ -326,7 +407,7 @@ def create_app(
         return FileResponse(
             path,
             media_type=mime,
-            headers={"Cache-Control": "public, max-age=31536000"},
+            headers={"Cache-Control": "private, no-store"},
         )
 
     return app

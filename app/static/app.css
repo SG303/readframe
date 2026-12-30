@@ -286,3 +286,17 @@ main > .notice { margin: 0 20px 18px; }
   .sheet[open], .toast:popover-open { animation: none; }
   .busy .disc::after { animation-duration: 4s; }
 }
+
+#accessNote { overflow-wrap: anywhere; }
+.sheet label { display: block; margin-top: 16px; }
+.sheet label .search { margin-top: 6px; border-color: var(--soft); }
+.sheet .cancel { min-height: 44px; width: 100%; }
+.sheet [role="alert"]:not(:empty) { margin-top: 14px; }
+
+#bookList .empty { padding-inline: 0; }
+#moreBtn { visibility: hidden; }
+
+body.locked > :not(#locked, #accessSheet) { display: none !important; }
+#locked { margin: auto; border: 0; background: var(--room); color: var(--light); text-align: center; }
+#locked::backdrop { background: var(--room); }
+#locked .pill, #draftNotice .pill { margin-top: 16px; }

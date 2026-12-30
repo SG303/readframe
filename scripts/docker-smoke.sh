@@ -52,7 +52,7 @@ echo "ok: runs as UID $uid"
 curl -fsS "http://127.0.0.1:$APP_PORT/api/health" | grep -q '"ok"' || fail "/api/health did not return ok"
 echo "ok: /api/health responds"
 
-curl -fsS -X PATCH "http://127.0.0.1:$APP_PORT/api/settings" \
+curl -fsS -X PATCH -H "Origin: http://127.0.0.1:$APP_PORT" "http://127.0.0.1:$APP_PORT/api/settings" \
 	-H 'Content-Type: application/json' \
 	-d '{"daily_limit":7}' >/dev/null || fail "PATCH /api/settings failed"
 

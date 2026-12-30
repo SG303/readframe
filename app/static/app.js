@@ -36,7 +36,7 @@ function esc(value) {
 }
 
 const pct = (value) => `${Math.round(Number(value || 0) * 100)}%`;
-const fileUrl = (image, size) => `/api/images/${encodeURIComponent(image.id)}/file?size=${size}`;
+const fileUrl = (image, size) => `/api/images/${encodeURIComponent(image.id)}/file?size=${size}&private=1`;
 const styleName = (value) =>
   value === "auto" ? "Automatic style" : STYLES.find(([key]) => key === value)?.[1] || value;
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -56,6 +56,7 @@ function ago(iso) {
 }
 
 function toast(message) {
+  if ($("locked").open) return;
   // Reopening the popover lifts it above any sheet that opened since.
   $("toast").hidePopover();
   $("toast").textContent = message;
@@ -78,7 +79,7 @@ function storedToken() {
   try { return localStorage.getItem(TOKEN_KEY) || ""; } catch { return ""; }
 }
 
-async function api(path, method = "GET", body) {
+async function api(path, method = "GET", body, retry = true) {
   const headers = {};
   const token = storedToken();
   if (token) headers["X-API-Token"] = token;
@@ -87,12 +88,12 @@ async function api(path, method = "GET", body) {
     method, headers, cache: "no-store", body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 401) {
-    if (!$("tokenSheet").open) {
-      $("tokenLead").textContent = token
-        ? "That token wasn’t accepted. Check READFRAME_API_TOKEN in your server’s .env file."
-        : "It’s the READFRAME_API_TOKEN from your server’s .env file. This device remembers it.";
-      $("tokenSheet").showModal();
+  // Only this explicit rejection precedes the handler. Never replay a timeout,
+  // an upstream error or a request whose outcome is unknown.
+  if (res.status === 401 && res.headers.get("X-ReadFrame-Access") === "required") {
+    if (state) lock();
+    if (retry && (!state || method !== "GET") && await unlock()) {
+      return api(path, method, body, false);
     }
     throw new Error("Access token needed");
   }
@@ -108,6 +109,7 @@ function apply(next) {
 }
 
 async function refresh() {
+  if ($("locked").open) return;
   const seq = ++requestSeq;
   try {
     const next = await api("/api/state");
@@ -124,7 +126,7 @@ async function refresh() {
 
 function schedulePoll() {
   clearTimeout(pollTimer);
-  if (document.hidden) return;
+  if (document.hidden || $("locked").open) return;
   const delay = state?.status.generating_book_id ? 3000 : 10000;
   pollTimer = setTimeout(async () => {
     await refresh();
@@ -211,7 +213,7 @@ function renderPlayer() {
   const image = viewedImage();
   $("playerBody").hidden = !image;
   $("playerEmpty").hidden = Boolean(image);
-  $("moreBtn").style.visibility = image ? "" : "hidden";
+  $("moreBtn").style.visibility = image ? "visible" : "hidden";
   const [name, status] = displayInfo();
   $("displayName").textContent = name;
   $("displayState").textContent = status;
@@ -273,7 +275,11 @@ function renderScrub(image, siblings) {
   if (!width || !changed("scrub", width, read, image.id, siblings.map((im) => [im.id, im.progress]))) return;
 
   $("readFill").style.width = `${Math.min(100, read * 100)}%`;
-  $("ticks").innerHTML = siblings.map((im) => `<i style="left:${im.progress * 100}%"></i>`).join("");
+  $("ticks").replaceChildren(...siblings.map((im) => {
+    const tick = document.createElement("i");
+    tick.style.left = `${im.progress * 100}%`;
+    return tick;
+  }));
 
   // Thumbnails for the current picture and every other one that fits without overlapping.
   const place = (im, half) => Math.max(half, Math.min(width - half, im.progress * width));
@@ -282,9 +288,15 @@ function renderScrub(image, siblings) {
     const x = place(im, 23);
     if (placed.every((p) => Math.abs(p.x - x) >= p.half + 27)) placed.push({ im, x, half: 23 });
   }
-  $("marks").innerHTML = placed
-    .map(({ im, x }) => `<img class="${im === image ? "on" : ""}" style="left:${x}px" src="${fileUrl(im, "thumb")}" alt="" draggable="false" />`)
-    .join("");
+  $("marks").replaceChildren(...placed.map(({ im, x }) => {
+    const mark = new Image();
+    mark.classList.toggle("on", im === image);
+    mark.style.left = `${x}px`;
+    mark.src = fileUrl(im, "thumb");
+    mark.alt = "";
+    mark.draggable = false;
+    return mark;
+  }));
 }
 
 function renderMini() {
@@ -362,7 +374,7 @@ function renderBooks() {
   const group = (title, list) => (list.length ? `<h2 class="group">${title}</h2>${list.map(row).join("")}` : "");
   let html = group("Painted while you read", books.filter((b) => b.enabled)) + group("Other books", books.filter((b) => !b.enabled));
   if (!html) {
-    html = `<p class="empty" style="padding-inline:0">${
+    html = `<p class="empty">${
       query ? "No book matches your search."
       : state.status.readwise_configured ? "No EPUBs found in Readwise. Add one there, then tap Sync."
       : "Readwise isn’t connected. Add READWISE_TOKEN to your server’s .env file and restart."
@@ -380,11 +392,24 @@ const SETTINGS = {
   "set-dim": ["night_dim_enabled", (s) => s.night_dim_enabled, Boolean],
 };
 
+const drafts = new Set();
+
+function updateDraftNotice() {
+  $("draftNotice").hidden = !drafts.size;
+  const message = drafts.has("set-limit")
+    ? `Unsaved changes. Last confirmed daily limit: ${state.settings.daily_limit}.`
+    : "Unsaved changes.";
+  if ($("draftMessage").textContent !== message) $("draftMessage").textContent = message;
+}
+
 function renderSettings() {
+  if (!$("draftNotice").hidden) updateDraftNotice();
   for (const [id, [, read]] of Object.entries(SETTINGS)) {
+    if (drafts.has(id)) continue;
     const el = $(id);
     if (el.type === "checkbox") el.checked = read(state.settings);
     else if (el !== document.activeElement) el.value = read(state.settings);
+    el.disabled = false;
   }
   const s = state.status;
   const [, display] = displayInfo();
@@ -521,25 +546,53 @@ document.addEventListener("click", (event) => {
   }
 });
 
+document.addEventListener("input", ({ target }) => {
+  if (SETTINGS[target.id]) drafts.add(target.id);
+});
+
+function saveSettings(ids) {
+  const changes = {};
+  for (const id of ids) {
+    const el = $(id);
+    const [key, , write] = SETTINGS[id];
+    const raw = el.type === "checkbox" ? el.checked : el.value;
+    if (raw === "" || !el.checkValidity()) {
+      toast(raw === "" ? "Enter a number" : `Enter a number from ${el.min} to ${el.max}`);
+      el.focus();
+      return;
+    }
+    changes[key] = write(raw);
+  }
+  act($("saveDraft"), async () => {
+    let next;
+    try {
+      next = await api("/api/settings", "PATCH", changes);
+    } catch (error) {
+      updateDraftNotice();
+      throw error;
+    }
+    for (const id of ids) {
+      const el = $(id);
+      const [key, , write] = SETTINGS[id];
+      if (write(el.type === "checkbox" ? el.checked : el.value) === changes[key]) drafts.delete(id);
+    }
+    updateDraftNotice();
+    apply(next);
+    toast("Saved");
+  });
+}
+
+$("saveDraft").onclick = () => saveSettings([...drafts]);
+
 document.addEventListener("change", (event) => {
   const el = event.target;
-  if (!state) return;
+  if (!state || document.body.classList.contains("locked")) return;
   if (el.dataset.toggle) {
     act(null, () => patchBook(el.dataset.toggle, { enabled: el.checked }));
   } else if (el.id === "paintEnabled") {
     act(null, () => patchBook(paintBookId, { enabled: el.checked }));
-  } else if (SETTINGS[el.id]) {
-    const [key, , write] = SETTINGS[el.id];
-    const raw = el.type === "checkbox" ? el.checked : el.value;
-    if (raw === "" || !el.checkValidity()) {
-      toast(raw === "" ? "Enter a number" : `Enter a number from ${el.min} to ${el.max}`);
-      el.value = SETTINGS[el.id][1](state.settings);
-      return;
-    }
-    act(null, async () => {
-      apply(await api("/api/settings", "PATCH", { [key]: write(raw) }));
-      toast("Saved");
-    });
+  } else if (SETTINGS[el.id] && $("draftNotice").hidden) {
+    saveSettings([el.id]);
   }
 });
 
@@ -631,13 +684,148 @@ $("deleteBtn").addEventListener("click", () => {
   });
 });
 
-$("tokenForm").addEventListener("submit", (event) => {
+/* ---------- Optional account ---------- */
+
+let account = {};
+let accessMode;
+let pendingAccess;
+let finishAccess;
+
+async function accountRequest(action = "", body) {
+  const res = await fetch("/api/account" + action, body ? {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  } : { cache: "no-store" });
+  const data = await res.json();
+  if (!res.ok) throw Object.assign(new Error(data.detail || "Check your details."), { status: res.status });
+  return data;
+}
+
+async function updateAccount() {
+  account = await accountRequest();
+  const policy = account.protected ? "Shared token access remains available."
+    : "Open access. An account is optional and does not lock the app.";
+  $("accessNote").textContent = account.username
+    ? `Signed in as ${account.username}. Sign in again after 90 days without use. ${policy}` : policy;
+  $("accountAction").hidden = false;
+  $("accountAction").textContent = account.username ? "Change password" : account.configured ? "Sign in" : "Set up account";
+  $("logout").hidden = !account.username;
+}
+
+function accessFields(mode) {
+  accessMode = mode;
+  const token = mode === "token";
+  const setup = mode === "setup";
+  $("accessError").textContent = "";
+  $("accessTitle").textContent = $("accessSubmit").textContent = token ? "Unlock" : setup ? "Set up account" : "Sign in";
+  $("accessLead").textContent = token ? "Use READFRAME_API_TOKEN from your server. This device remembers it."
+    : setup ? "Read setup-code in your server’s data folder. Choose a password of at least 12 characters."
+    : "Use your ReadFrame account. This device stays signed in for 90 days after your last visit.";
+  for (const [id, show] of Object.entries({ setupCode: setup, username: !token, password: !token, tokenInput: token })) {
+    $(id).disabled = $(id).parentElement.hidden = !show;
+  }
+  $("password").autocomplete = setup ? "new-password" : "current-password";
+  $("password").minLength = setup ? 12 : 1;
+  $("switchAccess").hidden = !account.protected;
+  $("switchAccess").textContent = token ? (account.configured ? "Sign in with password" : "Set up account") : "Use access token";
+}
+
+function lock() {
+  if ($("locked").open) return;
+  clearTimeout(pollTimer);
+  $("toast").hidePopover();
+  // Hiding a focused input can fire change. Keep that draft local.
+  document.body.classList.add("locked");
+  $("locked").showModal();
+}
+
+$("locked").oncancel = (event) => event.preventDefault();
+$("resume").onclick = async () => {
+  if (await unlock()) await refresh();
+};
+
+function unlock(mode) {
+  if (!pendingAccess) {
+    pendingAccess = new Promise((resolve) => { finishAccess = resolve; });
+    accessFields(mode || (account.configured ? "login" : "token"));
+    $("cancelAccess").hidden = !state;
+    $("accessSheet").showModal();
+  }
+  return pendingAccess;
+}
+
+$("switchAccess").onclick = () => accessFields(accessMode === "token" ? (account.configured ? "login" : "setup") : "token");
+$("cancelAccess").onclick = () => $("accessSheet").close();
+$("accessSheet").oncancel = (event) => { if (!state || $("accessSubmit").disabled) event.preventDefault(); };
+$("accessSheet").onclose = () => {
+  $("accessForm").reset();
+  const accepted = $("accessSheet").returnValue === "ok";
+  if (accepted && $("locked").open) {
+    $("locked").close();
+    document.body.classList.remove("locked");
+    updateDraftNotice();
+    schedulePoll();
+  }
+  finishAccess(accepted);
+  $("accessSheet").returnValue = "";
+  pendingAccess = null;
+};
+$("accessForm").onsubmit = async (event) => {
   event.preventDefault();
-  try { localStorage.setItem(TOKEN_KEY, $("tokenInput").value.trim()); } catch { /* Private mode: ask again next time. */ }
-  $("tokenInput").value = "";
-  $("tokenSheet").close();
-  refresh().then(runLaunchAction);
+  if ($("accessSubmit").disabled) return;
+  $("accessSubmit").disabled = $("switchAccess").disabled = $("cancelAccess").disabled = true;
+  try {
+    if (accessMode === "token") {
+      const token = $("tokenInput").value.trim();
+      const res = await fetch("/api/state", { headers: { "X-API-Token": token } });
+      if (!res.ok) throw new Error("Check the access token.");
+      localStorage.setItem(TOKEN_KEY, token);
+    } else {
+      await accountRequest("/" + accessMode, {
+        username: $("username").value, password: $("password").value, code: $("setupCode").value,
+      });
+      localStorage.removeItem(TOKEN_KEY);
+    }
+    await updateAccount().catch(() => {});
+    $("accessSheet").close("ok");
+  } catch (error) {
+    $("accessError").textContent = error.message;
+  } finally {
+    $("accessSubmit").disabled = $("switchAccess").disabled = $("cancelAccess").disabled = false;
+  }
+};
+
+$("accountAction").onclick = async () => {
+  if (!account.username) await unlock(account.configured ? "login" : "setup");
+  else $("changeSheet").showModal();
+};
+$("logout").onclick = () => act($("logout"), async () => {
+  await accountRequest("/logout", {});
+  localStorage.removeItem(TOKEN_KEY);
+  location.reload();
 });
+$("cancelChange").onclick = () => $("changeSheet").close();
+$("changeSheet").onclose = () => {
+  $("changeForm").reset();
+  $("changeError").textContent = "";
+};
+$("changeForm").onsubmit = async (event) => {
+  event.preventDefault();
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    await accountRequest("/password", { password: $("currentPassword").value, new_password: $("newPassword").value });
+    $("changeSheet").close();
+    toast("Password changed");
+  } catch (error) {
+    if (error.status === 401) {
+      if (account.protected) lock();
+      await unlock("login");
+    }
+    $("changeError").textContent = error.status === 401 ? "Check your entries and save again." : error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
 
 // Tapping the dimmed area around a sheet closes it.
 document.querySelectorAll("#paintSheet, #moreSheet").forEach((sheet) => {
@@ -705,5 +893,5 @@ document.addEventListener("visibilitychange", async () => {
 });
 
 route();
-refresh().then(runLaunchAction).then(schedulePoll);
+updateAccount().catch(() => {}).then(refresh).then(runLaunchAction).then(schedulePoll);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

@@ -62,13 +62,17 @@
 
       <section class="page" id="page-settings" aria-labelledby="h-settings" hidden>
         <h1 id="h-settings">Settings</h1>
+        <div class="rows" id="draftNotice" hidden>
+          <p class="lead" aria-live="polite" id="draftMessage"></p>
+          <button class="pill solid" type="button" id="saveDraft">Save changes</button>
+        </div>
         <h2>Painting</h2>
         <div class="rows">
-          <label class="row"><span>Wait between pictures</span><span class="num"><input type="number" inputmode="numeric" min="1" max="240" id="set-interval" /> min</span></label>
-          <label class="row"><span>Read at least this much first</span><span class="num"><input type="number" inputmode="decimal" min="0.1" max="25" step="any" id="set-delta" /> %</span></label>
-          <label class="row"><span>Pictures per day</span><span class="num"><input type="number" inputmode="numeric" min="1" max="200" id="set-limit" /></span></label>
+          <label class="row"><span>Wait between pictures</span><span class="num"><input type="number" inputmode="numeric" min="1" max="240" id="set-interval" disabled /> min</span></label>
+          <label class="row"><span>Read at least this much first</span><span class="num"><input type="number" inputmode="decimal" min="0.1" max="25" step="any" id="set-delta" disabled /> %</span></label>
+          <label class="row"><span>Pictures per day</span><span class="num"><input type="number" inputmode="numeric" min="1" max="200" id="set-limit" disabled /></span></label>
           <label class="row"><span>Picture size</span>
-            <select id="set-size">
+            <select id="set-size" disabled>
               <option value="1K">1K, lowest cost</option>
               <option value="2K">2K, recommended</option>
               <option value="4K">4K, highest cost</option>
@@ -77,9 +81,15 @@
         </div>
         <h2>Display</h2>
         <div class="rows">
-          <label class="row"><span>Stop and restore my art after no reading for</span><span class="num"><input type="number" inputmode="numeric" min="5" max="240" id="set-idle" /> min</span></label>
-          <label class="row"><span>Dim the browser display from 21:00 to 07:00</span><input type="checkbox" role="switch" class="switch" id="set-dim" /></label>
+          <label class="row"><span>Stop and restore my art after no reading for</span><span class="num"><input type="number" inputmode="numeric" min="5" max="240" id="set-idle" disabled /> min</span></label>
+          <label class="row"><span>Dim the browser display from 21:00 to 07:00</span><input type="checkbox" role="switch" class="switch" id="set-dim" disabled /></label>
           <a class="row" href="/tv" target="_blank" rel="noopener"><span>Open the browser display</span><svg><use href="#i-tv" /></svg></a>
+        </div>
+        <h2>Account</h2>
+        <div class="rows">
+          <p class="lead" id="accessNote"></p>
+          <button class="row" type="button" id="accountAction" hidden></button>
+          <button class="row" type="button" id="logout" hidden>Sign out</button>
         </div>
         <h2>Connections</h2>
         <dl class="rows" id="connections"></dl>
@@ -102,7 +112,7 @@
     <header class="player-top">
       <a class="icon-btn close" href="#pictures" aria-label="Close"><svg><use href="#i-down" /></svg></a>
       <p><b id="displayName"></b><span id="displayState"></span></p>
-      <button class="icon-btn" id="moreBtn" type="button" style="visibility: hidden" aria-label="More about this picture"><svg><use href="#i-more" /></svg></button>
+      <button class="icon-btn" id="moreBtn" type="button" aria-label="More about this picture"><svg><use href="#i-more" /></svg></button>
     </header>
     <div class="player-body" id="playerBody" hidden>
       <div class="art" id="art"><img id="artImg" alt="" draggable="false" /></div>
@@ -174,14 +184,43 @@
     </form>
   </dialog>
 
-  <dialog class="sheet small" id="tokenSheet" aria-labelledby="tokenTitle">
-    <form id="tokenForm">
+  <dialog id="locked" aria-labelledby="lockTitle">
+    <h2 id="lockTitle">ReadFrame is locked</h2>
+    <button type="button" class="pill solid" id="resume">Sign in again</button>
+  </dialog>
+
+  <dialog class="sheet" id="accessSheet" aria-labelledby="accessTitle">
+    <form id="accessForm" method="post">
       <div class="sheet-scroll">
-        <h2 id="tokenTitle">Enter your access token</h2>
-        <p class="lead" id="tokenLead">It’s the READFRAME_API_TOKEN from your server’s .env file. This device remembers it.</p>
-        <input class="search" id="tokenInput" type="password" autocomplete="current-password" aria-label="Access token" required />
+        <h2 id="accessTitle"></h2>
+        <p class="lead" id="accessLead"></p>
+        <label>Setup code<input class="search" id="setupCode" autocomplete="one-time-code" required /></label>
+        <label>Username<input class="search" id="username" autocomplete="username" maxlength="80" required /></label>
+        <label>Password<input class="search" type="password" id="password" maxlength="1024" required /></label>
+        <label>Access token<input class="search" type="password" id="tokenInput" autocomplete="off" required /></label>
+        <p role="alert" id="accessError"></p>
+        <button class="row" type="button" id="switchAccess"></button>
       </div>
-      <div class="sheet-foot"><button class="cta" type="submit">Unlock</button></div>
+      <div class="sheet-foot">
+        <button class="cta" id="accessSubmit" type="submit"></button>
+        <button type="button" class="cancel" id="cancelAccess">Cancel</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="sheet" id="changeSheet" aria-labelledby="changeTitle">
+    <form id="changeForm" method="post">
+      <div class="sheet-scroll">
+        <h2 id="changeTitle">Change password</h2>
+        <p class="lead">Use at least 12 characters. Other devices will be signed out.</p>
+        <label>Current password<input class="search" id="currentPassword" type="password" autocomplete="current-password" required /></label>
+        <label>New password<input class="search" id="newPassword" type="password" minlength="12" maxlength="1024" autocomplete="new-password" required /></label>
+        <p role="alert" id="changeError"></p>
+      </div>
+      <div class="sheet-foot">
+        <button class="cta" type="submit">Change password</button>
+        <button type="button" class="cancel" id="cancelChange">Cancel</button>
+      </div>
     </form>
   </dialog>
 

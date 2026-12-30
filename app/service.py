@@ -65,6 +65,8 @@ class ReadFrameService:
         self.gemini = gemini
         self.frame = frame
         self.broadcaster = TvBroadcaster()
+        self._tv_id = None
+        self._tv_key = None
         self._gen_lock = asyncio.Lock()
         self.generating_book_id: str | None = None
         self.last_sync_at: str | None = None
@@ -85,23 +87,33 @@ class ReadFrameService:
         settings = self.db.get_settings()
         active_id = settings.get("active_image_id")
         img = self.db.get_image(active_id) if active_id else None
-        if not img:
-            return {
-                "active": False,
-                "image_id": None,
-                "image_url": None,
-                "night_dim_enabled": settings["night_dim_enabled"],
-            }
+        image_id = img["id"] if img else None
+        if image_id != self._tv_id:
+            self._tv_id = image_id
+            self._tv_key = uuid.uuid4().hex if img else None
         return {
-            "active": True,
-            "image_id": img["id"],
-            "image_url": f"/api/images/{img['id']}/file?size=tv",
-            "book_title": img["book_title"],
-            "scene_title": img["scene_title"],
-            "progress": img["progress"],
-            "created_at": img["created_at"],
+            "active": bool(img),
+            "image_id": self._tv_key,
+            "image_url": f"/api/tv/image/{self._tv_key}" if img else None,
             "night_dim_enabled": settings["night_dim_enabled"],
         }
+
+    def tv_image(self, key: str) -> Path:
+        if self.get_tv_payload()["image_id"] != key:
+            raise KeyError(key)
+        img = self.db.get_image(self._tv_id)
+        if not img:
+            raise KeyError(key)
+        # Never fall back to the original on a public route.
+        try:
+            return ensure_derivative(
+                self.config.images_dir / img["file_name"],
+                self.config.derivatives_dir,
+                image_id=img["id"],
+                variant="tv",
+            )
+        except Exception as exc:
+            raise FileNotFoundError from exc
 
     def broadcast_current_tv(self) -> None:
         self.broadcaster.broadcast(self.get_tv_payload())
