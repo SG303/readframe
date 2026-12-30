@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-30
+
+### Added
+
+- Choose German or English and a light, dark or system theme per device. Language follows the browser by default.
+- Browse pictures by book and favourites together, check the reading history and review the daily allowance before confirming a paid picture.
+
+### Changed
+
+- ReadFrame opens on the artwork with Display, Pictures, Books and More in a sidebar on desktop and a bottom bar on phones. Select a picture to see details before sending it to the display.
+- Installed apps can move from 0.4.0 or 0.5.0 to the new offline shell without mixing old controls with new scripts.
+
+### Fixed
+
+- Keep the original artwork and temporary upload references when the Frame is unavailable during restoration. Retry once Art Mode is available.
+
 ## [0.5.0] - 2026-12-30
 
 ### Added
@@ -84,7 +100,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web app now works with `READFRAME_API_TOKEN` set: it asks for the token once and remembers it on the device.
 - Deleting the picture shown on The Frame in the web app replaces it there with the current picture, or restores your own art when none is left.
 
-[Unreleased]: https://github.com/SG303/readframe/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/SG303/readframe/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/SG303/readframe/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/SG303/readframe/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/SG303/readframe/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/SG303/readframe/compare/v0.2.2...v0.3.0

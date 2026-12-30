@@ -94,7 +94,13 @@ bump means new features or a breaking change, and a PATCH bump means fixes only.
   accepts program keys. Keep the response limited to the painting switch. Declare
   `x-access` on each route and keep new routes closed to program keys.
 - **Web app (`/`):** Plain HTML/CSS/JS in `app/static/` without a build step.
-  "Ambilight" design: black room, white controls, the artwork is the only colour.
+  Everyday, calm, artwork first. Graphite surfaces, slate accent, local JetBrains
+  Mono (OFL), light/dark/system. Display, Pictures, Books and More use a sidebar
+  from 900 px and bottom navigation below. Keep TV styling separate.
+  Use English source labels and the German catalogue in `de.js`. Translate
+  before inserting data. Preferences are per browser (`preferences.js`).
+  When changing incompatible markup, use a new script pathname and shell
+  version. Keep the old script routes for upgrades from installed apps.
   It polls `/api/state` and must never subscribe to `/api/tv/events`, because
   every subscriber counts as a present display and enables paid generation. Add
   new shell files to `SHELL` in `sw.js`; the worker must not cache `/api/` or `/tv`.
@@ -130,4 +136,7 @@ bump means new features or a breaking change, and a PATCH bump means fixes only.
 
 ## Deviations from baseline
 
-none
+- App standard, UI and translation files: keep the existing FastAPI and plain
+  HTML/CSS/JS stack. English labels double as translation keys without a build step.
+- App standard, access: optional account and shared token during the approved
+  transition. Only the current browser display copy is public on protected installs.
