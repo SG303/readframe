@@ -33,7 +33,7 @@
     <symbol id="i-sync" viewBox="0 0 24 24"><path d="M19 8a8 8 0 0 0-14-1M5 3v4h4M5 16a8 8 0 0 0 14 1M19 21v-4h-4" /></symbol>
   </svg>
 
-  <div class="browse" id="browse">
+  <div class="browse" id="browse" hidden>
     <nav class="tabs" aria-label="Main">
       <a href="#pictures" data-tab="pictures"><svg><use href="#i-grid" /></svg>Pictures</a>
       <a href="#books" data-tab="books"><svg><use href="#i-book" /></svg>Books</a>
@@ -107,7 +107,7 @@
     </div>
   </div>
 
-  <section class="player" id="player" aria-label="On display">
+  <section class="player" id="player" hidden aria-label="On display">
     <img class="glow" id="glow" alt="" />
     <div class="shade"></div>
     <header class="player-top">
@@ -246,5 +246,10 @@
 
   <div class="toast" id="toast" role="status" popover="manual"></div>
   <script src="/static/app-v4.js"></script>
+  <div class="player-empty" id="startup">
+    <h2>ReadFrame hasn’t loaded</h2>
+    <p>Check your connection and try again.</p>
+    <a class="pill solid" href="/">Try again</a>
+  </div>
 </body>
 </html>

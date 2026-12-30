@@ -600,9 +600,13 @@ def test_settings_wait_for_initial_state_before_accepting_changes(server, open_p
 
 
 def install_v3(page, fail):
-    # Reconstruct the two relevant 0.4.0 differences without a checkout of
-    # the previous release: no key controls and an unguarded launch action.
+    # Reconstruct the relevant 0.4.0 differences without a checkout of
+    # the previous release: no startup fallback, key controls or launch guard.
     html = (STATIC_DIR / "index.html").read_text().replace("/static/app-v4.js", "/static/app.js")
+    html = html.replace('id="browse" hidden', 'id="browse"').replace(
+        'id="player" hidden', 'id="player"'
+    )
+    html = re.sub(r'<div [^>]*id="startup".*?</div>', "", html, flags=re.S)
     html = re.sub(r'<button [^>]*id="manageKeys".*?</button>', "", html)
     html = re.sub(r'<dialog [^>]*id="keySheet".*?</dialog>', "", html, flags=re.S)
     script = (STATIC_DIR / "app.js").read_text()
@@ -669,6 +673,36 @@ def test_installed_pwa_upgrade(server, open_page, fail):
     expect(page.locator("#playerOffline")).to_be_visible()
     expect(page.locator("#manageKeys")).to_have_count(1)
     assert len(writes) == 1
+
+
+def test_interrupted_pwa_upgrade_can_retry_without_script(server, open_page):
+    page = open_page("/api/health", service_workers="allow")
+    install_v3(page, "/static/app.js")
+    page.route("**/static/app-v4.js", lambda route: route.abort())
+    scripts = []
+    page.on(
+        "request", lambda req: scripts.append(req.url) if req.resource_type == "script" else None
+    )
+    page.goto("/")
+    assert page.evaluate("caches.keys()") == ["readframe-shell-v3"]
+    page.context.set_offline(True)
+    page.goto("/")
+    retry = page.get_by_role("link", name="Try again")
+    expect(retry).to_be_visible()
+    expect(page.get_by_text("Check your connection and try again.")).to_be_visible()
+    expect(page.locator("#browse")).to_be_hidden()
+    expect(page.locator("#player")).to_be_hidden()
+    page.goto("/?painting=start")
+    expect(retry).to_be_visible()
+    assert scripts and all(url.endswith("/static/app-v4.js") for url in scripts)
+    page.unroute("**/static/app-v4.js")
+    page.context.set_offline(False)
+    retry.click()
+    expect(page.locator("#connections")).to_contain_text("Verified")
+    expect(retry).to_have_count(0)
+    check_v4(page)
+    assert server.db.get_settings()["paused"]
+    assert not server.gemini.calls
 
 
 @pytest.mark.parametrize("server", ["sample"], indirect=True)

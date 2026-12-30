@@ -129,7 +129,9 @@ Preloading a link does not change the painting setting in 0.5.0.
 When upgrading an installed app from 0.4.0, open the main icon online first,
 then reopen it before using shortcuts. The previous page can still sign in
 while the new script loads. Program keys appear in Settings after the updated
-page loads and you sign in. If both the page and script still come from the
+page loads and you sign in. If the script download was interrupted, reconnect
+and choose **Try again**. This opens the home page without running a shortcut.
+If both the page and script still come from the
 old cache, the old shortcut behaviour remains, including possible activation
 during preload. An update cannot change code already running offline.
 

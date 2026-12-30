@@ -968,5 +968,8 @@ document.addEventListener("visibilitychange", async () => {
 });
 
 route();
+// The retry link follows the blocking script so it won't flash during download.
+document.addEventListener("DOMContentLoaded", () => $("startup")?.remove());
+$("browse").hidden = $("player").hidden = false;
 updateAccount().catch(() => {}).then(refresh).then(runLaunchAction).then(schedulePoll);
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

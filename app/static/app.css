@@ -215,6 +215,7 @@ main > .notice { margin: 0 20px 18px; }
 .session b { font-weight: 600; font-size: 1.06rem; }
 .session small { font-size: 0.92rem; color: var(--soft); }
 .player-empty { margin: auto; padding: 0 28px; text-align: center; max-width: 30rem; }
+#startup { grid-column: 1 / -1; padding-top: 30dvh; }
 .player-empty p { color: var(--soft); margin: 10px 0 22px; }
 
 /* Sheets */
