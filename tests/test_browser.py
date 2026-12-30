@@ -441,3 +441,80 @@ def test_account_transition_and_expired_settings(server, open_page, device):
     expect(page.get_by_role("status")).to_contain_text("Painted")
     assert len(server.gemini.image_calls) == 1
     assert server.displays.client_count == 0
+
+
+@pytest.mark.parametrize("server", ["sample"], indirect=True)
+def test_cancel_then_background_expiry_preserves_draft(server, open_page):
+    page = open_page("/#settings")
+    sheet = page.locator("#accessSheet")
+    sheet.locator("#switchAccess").click()
+    sheet.get_by_label("Setup code").fill(
+        (server.db.db_path.parent / "setup-code").read_text().strip()
+    )
+
+    def login():
+        sheet.locator("#username").fill("reader")
+        sheet.locator("#password").fill("sample password")
+        sheet.locator("#accessSubmit").click()
+        expect(sheet).to_be_hidden()
+
+    def expire():
+        with server.db._connect() as conn:
+            conn.execute("DELETE FROM sessions")
+
+    login()
+    limit = page.locator("#set-limit")
+    expect(limit).to_have_value("15")
+    limit.fill("27")
+    expire()
+    limit.press("Tab")
+    expect(sheet).to_be_visible()
+    sheet.locator("#cancelAccess").click()
+    resume = page.get_by_role("button", name="Sign in again")
+    expect(resume).to_be_visible()
+    expect(page.locator("#browse")).to_be_hidden()
+    expect(page.locator("#player")).to_be_hidden()
+    page.clock.fast_forward(12000)
+    expect(sheet).to_be_hidden()
+    resume.click()
+    login()
+    expect(limit).to_have_value("27")
+    assert server.db.get_settings()["daily_limit"] == 15
+    limit.fill("28")
+    expire()
+    page.clock.fast_forward(12000)
+    expect(resume).to_be_visible()
+    expect(sheet).to_be_hidden()
+    expect(page.locator("#player")).to_be_hidden()
+    resume.click()
+    login()
+    expect(limit).to_have_value("28")
+    page.get_by_role("button", name="Save changes").click()
+    expect(page.get_by_role("status")).to_have_text("Saved")
+    assert server.db.get_settings()["daily_limit"] == 28
+    page.goto("/#books")
+    page.locator("#bookList").get_by_role("button", name="The Paper Observatory").click()
+    expire()
+    page.get_by_role("button", name="Paint in museum oil").click()
+    sheet.locator("#cancelAccess").click()
+    resume.click()
+    login()
+    expect(page.locator("#bookList")).to_be_visible()
+    assert server.gemini.calls == []
+    assert server.displays.client_count == 0
+
+
+def test_lost_paint_response_does_not_replay(server, open_page):
+    page = open_page("/")
+
+    def lose_response(route):
+        # The server already finished painting before the connection failed.
+        assert route.fetch().ok
+        route.abort()
+
+    page.route("**/generate", lose_response)
+    player(page).get_by_role("button", name="New picture").click()
+    page.get_by_role("button", name="Paint in museum oil").click()
+    expect(page.locator("#grid button")).to_have_count(4)
+    page.clock.fast_forward(12000)
+    assert len(server.gemini.image_calls) == 1

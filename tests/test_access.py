@@ -153,6 +153,7 @@ def test_open_app_remains_open_and_redacts_invalid_input(protected, tmp_path, mo
     monkeypatch.delenv("READFRAME_API_TOKEN")
     app = create_app(config=load_config(), start_poller=False)
     guest = TestClient(app, headers=ORIGIN)
+    assert TestClient(app).patch("/api/settings", json={"daily_limit": 12}).status_code == 403
     assert guest.patch("/api/settings", json={"daily_limit": 12}).is_success
     setup_client(app, tmp_path)
     assert guest.get("/api/account").json() == {
@@ -212,8 +213,15 @@ def test_session_idle_boundary_and_proxy_origin(protected, tmp_path):
                 ).rowcount
                 == 1
             )
-        response = proxy.get(https + "/api/state")
+        # The proxy forwards plain HTTP without Origin on a GET.
+        upstream = TestClient(
+            protected,
+            base_url="http://example.com",
+            headers={"Cookie": f"readframe_session={cookie}"},
+        )
+        response = upstream.get("/api/state")
         if days == 89:
+            assert "Secure" in response.headers["set-cookie"]
             assert response.json()["settings"]["daily_limit"] == 17
             with db._connect() as conn:
                 assert (
@@ -254,3 +262,28 @@ def test_v1_gallery_survives_upgrade_and_setup(monkeypatch, tmp_path):
     assert old.get("/api/state").status_code == 401
     assert old.post("/api/images/picture/show", headers=ORIGIN).status_code == 401
     assert TestClient(app).get("/api/images/picture/file").status_code == 401
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_active_cookie_renewal(protected, tmp_path, scheme):
+    from datetime import UTC, datetime, timedelta
+
+    client = setup_client(protected, tmp_path, scheme)
+    cookie = client.cookies["readframe_session"]
+    db = protected.state.service.db
+    for days in (80, 80, 80, 80, 80, 90):
+        with db._connect() as conn:
+            conn.execute(
+                "UPDATE sessions SET last_used=?",
+                ((datetime.now(UTC) - timedelta(days=days)).isoformat(),),
+            )
+        result = client.get("/api/state")
+        if days == 90:
+            assert result.status_code == 401
+            assert "set-cookie" not in result.headers
+        else:
+            renewal = result.headers["set-cookie"]
+            assert f"readframe_session={cookie}" in renewal
+            assert "Max-Age=34560000" in renewal
+            assert "HttpOnly" in renewal and "SameSite=strict" in renewal
+            assert ("Secure" in renewal) == (scheme == "https")

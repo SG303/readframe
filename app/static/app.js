@@ -56,6 +56,7 @@ function ago(iso) {
 }
 
 function toast(message) {
+  if ($("locked").open) return;
   // Reopening the popover lifts it above any sheet that opened since.
   $("toast").hidePopover();
   $("toast").textContent = message;
@@ -89,8 +90,11 @@ async function api(path, method = "GET", body, retry = true) {
   const data = await res.json().catch(() => ({}));
   // Only this explicit rejection precedes the handler. Never replay a timeout,
   // an upstream error or a request whose outcome is unknown.
-  if (retry && res.status === 401 && res.headers.get("X-ReadFrame-Access") === "required") {
-    if (await unlock()) return api(path, method, body, false);
+  if (res.status === 401 && res.headers.get("X-ReadFrame-Access") === "required") {
+    if (state) lock();
+    if (retry && (!state || method !== "GET") && await unlock()) {
+      return api(path, method, body, false);
+    }
     throw new Error("Access token needed");
   }
   if (!res.ok) throw new Error(typeof data.detail === "string" ? data.detail : `Server error ${res.status}`);
@@ -105,6 +109,7 @@ function apply(next) {
 }
 
 async function refresh() {
+  if ($("locked").open) return;
   const seq = ++requestSeq;
   try {
     const next = await api("/api/state");
@@ -121,7 +126,7 @@ async function refresh() {
 
 function schedulePoll() {
   clearTimeout(pollTimer);
-  if (document.hidden) return;
+  if (document.hidden || $("locked").open) return;
   const delay = state?.status.generating_book_id ? 3000 : 10000;
   pollTimer = setTimeout(async () => {
     await refresh();
@@ -387,8 +392,11 @@ const SETTINGS = {
   "set-dim": ["night_dim_enabled", (s) => s.night_dim_enabled, Boolean],
 };
 
+const drafts = new Set();
+
 function renderSettings() {
   for (const [id, [, read]] of Object.entries(SETTINGS)) {
+    if (drafts.has(id)) continue;
     const el = $(id);
     if (el.type === "checkbox") el.checked = read(state.settings);
     else if (el !== document.activeElement) el.value = read(state.settings);
@@ -528,25 +536,47 @@ document.addEventListener("click", (event) => {
   }
 });
 
+document.addEventListener("input", ({ target }) => {
+  if (SETTINGS[target.id]) drafts.add(target.id);
+});
+
+function saveSettings(ids, button) {
+  const changes = {};
+  for (const id of ids) {
+    const el = $(id);
+    const [key, , write] = SETTINGS[id];
+    const raw = el.type === "checkbox" ? el.checked : el.value;
+    if (raw === "" || !el.checkValidity()) {
+      toast(raw === "" ? "Enter a number" : `Enter a number from ${el.min} to ${el.max}`);
+      el.focus();
+      return;
+    }
+    changes[key] = write(raw);
+  }
+  act(button, async () => {
+    const next = await api("/api/settings", "PATCH", changes);
+    for (const id of ids) {
+      const el = $(id);
+      const [key, , write] = SETTINGS[id];
+      if (write(el.type === "checkbox" ? el.checked : el.value) === changes[key]) drafts.delete(id);
+    }
+    $("draftNotice").hidden = !drafts.size;
+    apply(next);
+    toast("Saved");
+  });
+}
+
+$("saveDraft").onclick = () => saveSettings([...drafts], $("saveDraft"));
+
 document.addEventListener("change", (event) => {
   const el = event.target;
-  if (!state) return;
+  if (!state || document.body.classList.contains("locked")) return;
   if (el.dataset.toggle) {
     act(null, () => patchBook(el.dataset.toggle, { enabled: el.checked }));
   } else if (el.id === "paintEnabled") {
     act(null, () => patchBook(paintBookId, { enabled: el.checked }));
-  } else if (SETTINGS[el.id]) {
-    const [key, , write] = SETTINGS[el.id];
-    const raw = el.type === "checkbox" ? el.checked : el.value;
-    if (raw === "" || !el.checkValidity()) {
-      toast(raw === "" ? "Enter a number" : `Enter a number from ${el.min} to ${el.max}`);
-      el.value = SETTINGS[el.id][1](state.settings);
-      return;
-    }
-    act(null, async () => {
-      apply(await api("/api/settings", "PATCH", { [key]: write(raw) }));
-      toast("Saved");
-    });
+  } else if (SETTINGS[el.id] && $("draftNotice").hidden) {
+    saveSettings([el.id], null);
   }
 });
 
@@ -683,6 +713,20 @@ function accessFields(mode) {
   $("switchAccess").textContent = token ? (account.configured ? "Sign in with password" : "Set up account") : "Use access token";
 }
 
+function lock() {
+  if ($("locked").open) return;
+  clearTimeout(pollTimer);
+  $("toast").hidePopover();
+  // Hiding a focused input can fire change. Keep that draft local.
+  document.body.classList.add("locked");
+  $("locked").showModal();
+}
+
+$("locked").oncancel = (event) => event.preventDefault();
+$("resume").onclick = async () => {
+  if (await unlock()) await refresh();
+};
+
 function unlock(mode) {
   if (!pendingAccess) {
     pendingAccess = new Promise((resolve) => { finishAccess = resolve; });
@@ -698,7 +742,14 @@ $("cancelAccess").onclick = () => $("accessSheet").close();
 $("accessSheet").oncancel = (event) => { if (!state || $("accessSubmit").disabled) event.preventDefault(); };
 $("accessSheet").onclose = () => {
   $("accessForm").reset();
-  finishAccess($("accessSheet").returnValue === "ok");
+  const accepted = $("accessSheet").returnValue === "ok";
+  if (accepted && $("locked").open) {
+    $("locked").close();
+    document.body.classList.remove("locked");
+    $("draftNotice").hidden = !drafts.size;
+    schedulePoll();
+  }
+  finishAccess(accepted);
   $("accessSheet").returnValue = "";
   pendingAccess = null;
 };
@@ -750,7 +801,10 @@ $("changeForm").onsubmit = async (event) => {
     $("changeSheet").close();
     toast("Password changed");
   } catch (error) {
-    if (error.status === 401) await unlock("login");
+    if (error.status === 401) {
+      if (account.protected) lock();
+      await unlock("login");
+    }
     $("changeError").textContent = error.status === 401 ? "Check your entries and save again." : error.message;
   } finally {
     button.disabled = false;

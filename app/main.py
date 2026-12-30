@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from app.account import account_routes, check_origin, session
+from app.account import account_routes, check_origin, session, set_session_cookie
 from app.config import Config, load_config
 from app.db import Database
 from app.errors import client_message
@@ -217,6 +217,10 @@ def create_app(
     @app.middleware("http")
     async def security(request: Request, call_next):
         response = await call_next(request)
+        # Apply renewal to file responses too, without replacing a rotated cookie.
+        renewal = getattr(request.state, "renew_session", None)
+        if renewal and response.status_code < 400 and "set-cookie" not in response.headers:
+            set_session_cookie(response, *renewal)
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; object-src 'none'; "
             "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"

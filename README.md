@@ -149,9 +149,13 @@ browser. Other devices are unaffected.
 2. Enter that code, a username and a password of at least 12 characters.
    On other devices choose **Sign in**. Each device has its own session.
    Five failed attempts per address or username cause a one-minute pause.
-3. After 90 days without use, sign in again in place. Only requests rejected
-   before execution can resume. Check the gallery before repeating an action
-   after a connection failure.
+3. After 90 days without use, a protected installation locks the gallery.
+   Background checks show a **Sign in again** button. Cancelling sign-in
+   keeps the screen locked and discards the pending action. Unsaved settings
+   stay in the tab for **Save changes** after sign-in. Only requests explicitly
+   rejected before execution can resume once during the original sign-in.
+   Check the gallery before repeating an action after a connection failure.
+   Active sessions renew their browser cookie before its 400-day limit.
 4. **Settings → Account → Change password** signs out other sessions.
    For a forgotten password run `docker compose exec readframe python -m app.account`
    or `uv run python -m app.account` locally and follow the private prompts.
@@ -160,7 +164,10 @@ browser. Other devices are unaffected.
 Use HTTPS for credentials. A reverse proxy must preserve the public `Host`
 (including a non-default port) and `Origin`, disable caching of API responses
 and allow streaming for `/api/tv/events`. Browser writes require a matching
-Origin. Token clients may omit it. The login cookie uses Secure for HTTPS
+Origin. Older programs sending writes without an Origin receive HTTP 403,
+even on open installations. Send a matching Origin or a valid configured
+shared token. Only valid token clients may omit Origin. A mismatched Origin
+is rejected even with a token. The login cookie uses Secure for HTTPS
 origins even when the upstream connection is HTTP. A forwarded protocol
 header alone cannot change this. Keep proxy headers restricted to trusted
 proxies and avoid logging query strings.

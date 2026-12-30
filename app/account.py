@@ -43,6 +43,12 @@ def check_origin(request: Request, *, token=False):
         raise HTTPException(403, "Use the same address as ReadFrame.")
 
 
+def set_session_cookie(response: Response, raw: str, secure: bool) -> None:
+    response.set_cookie(
+        COOKIE, raw, httponly=True, samesite="strict", secure=secure, max_age=400 * 86400
+    )
+
+
 def session(request: Request, path: Path) -> str | None:
     raw = request.cookies.get(COOKIE)
     if not raw:
@@ -50,7 +56,7 @@ def session(request: Request, path: Path) -> str | None:
     now = datetime.now(UTC)
     with closing(connect(path)) as conn, conn:
         row = conn.execute(
-            "SELECT last_used FROM sessions WHERE digest=?", (digest(raw),)
+            "SELECT last_used,secure FROM sessions WHERE digest=?", (digest(raw),)
         ).fetchone()
         if not row or row[0] <= (now - IDLE).isoformat():
             return None
@@ -58,6 +64,8 @@ def session(request: Request, path: Path) -> str | None:
             conn.execute(
                 "UPDATE sessions SET last_used=? WHERE digest=?", (now.isoformat(), digest(raw))
             )
+            # GETs often lack Origin. Preserve the policy chosen at sign-in.
+            request.state.renew_session = (raw, bool(row[1]))
         return digest(raw)
 
 
@@ -137,15 +145,12 @@ def account_routes(cfg: Config):
         raw = secrets.token_urlsafe(32)
         now = datetime.now(UTC)
         conn.execute("DELETE FROM sessions WHERE last_used<=?", ((now - IDLE).isoformat(),))
-        conn.execute("INSERT INTO sessions VALUES (?,?)", (digest(raw), now.isoformat()))
-        response.set_cookie(
-            COOKIE,
-            raw,
-            httponly=True,
-            samesite="strict",
-            secure=request.headers["origin"].lower().startswith("https://"),
-            max_age=400 * 86400,
+        secure = request.headers["origin"].lower().startswith("https://")
+        conn.execute(
+            "INSERT INTO sessions(digest,last_used,secure) VALUES (?,?,?)",
+            (digest(raw), now.isoformat(), secure),
         )
+        set_session_cookie(response, raw, secure)
         response.delete_cookie("readframe_gallery", path="/api/images")
 
     @router.post("/setup")

@@ -95,7 +95,9 @@ def account_schema(conn: sqlite3.Connection) -> None:
     conn.execute("""CREATE TABLE account (
         id INTEGER PRIMARY KEY CHECK (id = 1), username TEXT NOT NULL, password_hash TEXT NOT NULL
     )""")
-    conn.execute("CREATE TABLE sessions (digest TEXT PRIMARY KEY, last_used TEXT NOT NULL)")
+    conn.execute(
+        "CREATE TABLE sessions (digest TEXT PRIMARY KEY, last_used TEXT NOT NULL, secure INTEGER NOT NULL)"
+    )
     conn.execute("""CREATE TABLE attempts (
         id INTEGER PRIMARY KEY AUTOINCREMENT, address TEXT NOT NULL, name TEXT NOT NULL,
         started TEXT NOT NULL
