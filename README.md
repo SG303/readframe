@@ -48,8 +48,8 @@ book passage using a different visual style:
 | *Dune* — Museum Oil | *The Great Gatsby* — Impressionism |
 | --- | --- |
 | ![Dune — Museum Oil](assets/examples/dune-museum-oil.jpg) | ![The Great Gatsby — Impressionism](assets/examples/gatsby-impressionism.jpg) |
-| *Fahrenheit 451* — 65mm Cinema | *The Stranger* — Fine-Art B&W |
-| ![Fahrenheit 451 — 65mm Cinema](assets/examples/fahrenheit451-cinema.jpg) | ![The Stranger — Fine-Art B&W](assets/examples/stranger-bw.jpg) |
+| *Fahrenheit 451* — 65mm Cinema | *The Stranger* — Black and white |
+| ![Fahrenheit 451 — 65mm Cinema](assets/examples/fahrenheit451-cinema.jpg) | ![The Stranger — Black and white](assets/examples/stranger-bw.jpg) |
 
 ## Screenshots
 
@@ -89,13 +89,14 @@ book passage using a different visual style:
   Frame's motion timer is off, so it does not go into standby on a motionless
   reader. Your own timer setting returns when painting stops.
 - **Per-Book Opt-In & Reading Diary (`/`):** Enable tracking per book, pick a
-  visual style (`Museum Oil`, `Impressionism`, `65mm Cinema`, `Fine-Art B&W`,
-  `Watercolor`, `Ink Wash`, or `Auto`), star favorites, and browse your
+  visual style (`Museum oil`, `Impressionism`, `65mm cinema`, `Black and white`,
+  `Watercolour`, `Ink wash`, or `Let ReadFrame choose the style`), star favorites, and browse your
   per-book artwork gallery.
 - **Spoiler & Cost Guardrails:** Cumulative character-offset mapping with a
   backward safety margin, display-presence gating, minimum progress step,
   curator skip cooldown, failure backoff, and a local-time daily generation cap
-  that tracks actual API runs independently of deleted gallery items.
+  (default 15, under **More → Daily limit**) that counts generated pictures,
+  including deleted ones. Failed runs do not count.
 
 ## Setup & Running
 
