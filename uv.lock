@@ -1299,7 +1299,7 @@ wheels = [
 
 [[package]]
 name = "readframe"
-version = "0.6.0"
+version = "0.6.1"
 source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },
