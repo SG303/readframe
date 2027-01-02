@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.1] - 2027-01-02
+
+### Fixed
+
+- Show the ReadFrame logo, the picture frame with its red bookmark, beside the name again. The frame is black in the light theme and white in the dark theme.
+
 ## [0.6.0] - 2026-12-30
 
 ### Added
@@ -101,7 +107,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The web app now works with `READFRAME_API_TOKEN` set: it asks for the token once and remembers it on the device.
 - Deleting the picture shown on The Frame in the web app replaces it there with the current picture, or restores your own art when none is left.
 
-[Unreleased]: https://github.com/SG303/readframe/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/SG303/readframe/compare/v0.6.1...HEAD
+[0.6.1]: https://github.com/SG303/readframe/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/SG303/readframe/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/SG303/readframe/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/SG303/readframe/compare/v0.3.0...v0.4.0

@@ -5,6 +5,7 @@ the Frame are fakes, and every attempt to reach another host is blocked and fail
 """
 
 import asyncio
+import io
 import os
 import re
 import socket
@@ -272,6 +273,32 @@ def test_start_view_shows_the_gallery_and_the_current_picture(server, open_page)
 
     # The web app must never count as a display, because displays enable paid generation.
     assert server.displays.client_count == 0
+
+
+@pytest.mark.parametrize("device", [DESKTOP, PHONE], ids=["desktop", "phone"])
+def test_brand_logo_follows_the_chosen_theme(open_page, device):
+    page = open_page("/#settings", **device, color_scheme="dark")
+    logo = page.locator(".brand:visible svg[aria-hidden=true]")
+    black, white, red = (0, 0, 0), (255, 255, 255), (255, 75, 58)
+
+    def color_at(x: float, y: float) -> tuple[int, ...]:
+        # Only rendered pixels show what is inside <use>, including inherited SVG rules.
+        shot = Image.open(io.BytesIO(logo.screenshot())).convert("RGB")
+        return shot.getpixel((int(x * shot.width), int(y * shot.height)))
+
+    for theme, system, frame in [
+        ("light", "dark", black),
+        ("dark", "light", white),
+        ("system", "light", black),
+        ("system", "dark", white),
+    ]:
+        page.emulate_media(color_scheme=system)
+        page.locator("#theme").select_option(theme)
+        expect(logo).to_be_visible()
+        assert color_at(0.04, 0.36) == frame, (theme, system)
+        assert color_at(0.7, 0.75) == red, (theme, system)
+        # No tile behind the frame.
+        assert color_at(0.3, 0.36) not in (frame, red), (theme, system)
 
 
 def test_phone_opens_a_picture_and_keeps_a_favourite(open_page):

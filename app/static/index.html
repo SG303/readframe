@@ -20,6 +20,7 @@
 </head>
 <body>
   <svg hidden>
+    <symbol id="i-logo" viewBox="0 0 320 248"><path fill="currentColor" fill-rule="evenodd" d="M0 0H320V180H0ZM28 28V152H292V28Z" /><path fill="#ff4b3a" d="M196 28H252V248L224 222L196 248Z" /></symbol>
     <symbol id="i-heart" viewBox="0 0 24 24"><path d="M12 20s-7.500-4.600-7.500-10A4.300 4.300 0 0 1 12 7.200 4.300 4.300 0 0 1 19.500 10c0 5.400-7.500 10-7.500 10z" /></symbol>
     <symbol id="i-brush" viewBox="0 0 24 24"><path d="M20 4 10.500 13.500M9 13c-2.500 0-3.500 1.800-3.500 3.700 0 1.500-.8 2.300-2 2.800 3.500 1.300 8.300.3 8.300-3.500A3 3 0 0 0 9 13z" /></symbol>
     <symbol id="i-tv" viewBox="0 0 24 24"><path d="M3 5h18v12H3zM8 20h8" /></symbol>
@@ -35,7 +36,7 @@
   <div class="browse" id="browse" hidden>
     <a class="skip" href="#content">Skip to content</a>
     <aside>
-      <div class="brand">ReadFrame</div>
+      <div class="brand"><svg class="logo" aria-hidden="true"><use href="#i-logo" /></svg>ReadFrame</div>
       <nav class="tabs" aria-label="Main">
         <a href="#now" data-tab="now"><svg><use href="#i-tv" /></svg>Display</a>
         <a href="#pictures" data-tab="pictures"><svg><use href="#i-grid" /></svg>Pictures</a>
@@ -46,7 +47,7 @@
     </aside>
 
     <main id="content" tabindex="-1">
-      <div class="brand">ReadFrame</div>
+      <div class="brand"><svg class="logo" aria-hidden="true"><use href="#i-logo" /></svg>ReadFrame</div>
       <div class="player-empty" id="playerOffline" hidden>
         <h2>Can’t reach ReadFrame</h2>
         <p>Check that you’re on your home network or VPN.</p>
